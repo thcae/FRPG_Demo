@@ -1,0 +1,561 @@
+{
+  "name": "test2",
+  "title": "test2",
+  "description": "test2",
+  "spawn": {
+    "x": 0,
+    "z": 0
+  },
+  "placedBuildings": [],
+  "models": [],
+  "chests": [
+    {
+      "type": "normal",
+      "pos": {
+        "x": 8,
+        "z": -10
+      },
+      "inventory": [
+        {
+          "id": "bone",
+          "count": 2
+        },
+        {
+          "id": "gold",
+          "count": 15
+        },
+        {
+          "id": "pickaxe_wood_oak",
+          "count": 1
+        },
+        {
+          "id": "pickaxe_stone",
+          "count": 1
+        },
+        {
+          "id": "pickaxe_iron",
+          "count": 1
+        },
+        {
+          "id": "pickaxe_silver",
+          "count": 1
+        },
+        {
+          "id": "pickaxe_gold",
+          "count": 1
+        },
+        {
+          "id": "pickaxe_mythril",
+          "count": 1
+        },
+        {
+          "id": "pickaxe_adamantite",
+          "count": 1
+        },
+        {
+          "id": "axe_wood_fir",
+          "count": 1
+        },
+        {
+          "id": "axe_wood_oak",
+          "count": 1
+        },
+        {
+          "id": "axe_stone",
+          "count": 1
+        },
+        {
+          "id": "axe_iron",
+          "count": 1
+        },
+        {
+          "id": "axe_silver",
+          "count": 1
+        },
+        {
+          "id": "axe_gold",
+          "count": 1
+        },
+        {
+          "id": "axe_mythril",
+          "count": 1
+        },
+        {
+          "id": "axe_adamantite",
+          "count": 1
+        },
+        {
+          "id": "hammer_stone",
+          "count": 1
+        },
+        {
+          "id": "hammer_iron",
+          "count": 1
+        },
+        {
+          "id": "hammer_silver",
+          "count": 1
+        },
+        {
+          "id": "hammer_gold",
+          "count": 1
+        },
+        {
+          "id": "hammer_mythril",
+          "count": 1
+        },
+        {
+          "id": "hammer_adamantite",
+          "count": 1
+        }
+      ]
+    },
+    {
+      "type": "normal",
+      "pos": {
+        "x": -18,
+        "z": -12
+      },
+      "inventory": [
+        {
+          "id": "stone",
+          "count": 2
+        },
+        {
+          "id": "scroll",
+          "count": 2
+        },
+        {
+          "id": "gold",
+          "count": 25
+        }
+      ]
+    },
+    {
+      "type": "loot",
+      "pos": {
+        "x": 20,
+        "z": 10
+      },
+      "inventory": [
+        {
+          "id": "pickaxe_silver",
+          "count": 1
+        },
+        {
+          "id": "gold",
+          "count": 40
+        },
+        {
+          "id": "scroll",
+          "count": 2
+        }
+      ]
+    },
+    {
+      "type": "loot",
+      "pos": {
+        "x": -20,
+        "z": 18
+      },
+      "inventory": [
+        {
+          "id": "axe_gold",
+          "count": 1
+        },
+        {
+          "id": "gold",
+          "count": 30
+        },
+        {
+          "id": "stone",
+          "count": 2
+        }
+      ]
+    }
+  ],
+  "npcs": [
+    {
+      "name": "Mira",
+      "role": "shop",
+      "pos": {
+        "x": -10,
+        "z": 6
+      },
+      "lvl": 10,
+      "inventory": [
+        {
+          "id": "pickaxe_iron",
+          "count": 2,
+          "price": 40
+        },
+        {
+          "id": "axe_iron",
+          "count": 2,
+          "price": 30
+        },
+        {
+          "id": "hammer_iron",
+          "count": 2,
+          "price": 30
+        },
+        {
+          "id": "scroll",
+          "count": 4,
+          "price": 12
+        }
+      ],
+      "quests": []
+    },
+    {
+      "name": "Elder Thorne",
+      "role": "quest",
+      "pos": {
+        "x": -2,
+        "z": 12
+      },
+      "lvl": 10,
+      "inventory": [
+        {
+          "id": "bone",
+          "count": 3,
+          "price": 0
+        },
+        {
+          "id": "gold",
+          "count": 10,
+          "price": 0
+        }
+      ],
+      "quests": [
+        "rat-cull",
+        "treasure-haul"
+      ]
+    }
+  ],
+  "enemies": [],
+  "firs": [
+    {
+      "x": 38,
+      "z": -38,
+      "yaw": 0.3,
+      "scale": 1
+    },
+    {
+      "x": 44,
+      "z": -34,
+      "yaw": 1.1,
+      "scale": 0.85
+    },
+    {
+      "x": 42,
+      "z": -44,
+      "yaw": 2,
+      "scale": 1.15
+    },
+    {
+      "x": 34,
+      "z": -44,
+      "yaw": 0.8,
+      "scale": 0.7
+    },
+    {
+      "x": 46,
+      "z": -40,
+      "yaw": 4.2,
+      "scale": 0.95
+    }
+  ],
+  "oaks": [
+    {
+      "x": -48,
+      "z": -66,
+      "yaw": 0.4,
+      "scale": 1
+    },
+    {
+      "x": -44,
+      "z": -72,
+      "yaw": 1.7,
+      "scale": 0.85
+    },
+    {
+      "x": -52,
+      "z": -70,
+      "yaw": 2.6,
+      "scale": 1.2
+    },
+    {
+      "x": -46,
+      "z": -64,
+      "yaw": 3.8,
+      "scale": 0.75
+    },
+    {
+      "x": -54,
+      "z": -74,
+      "yaw": 5.3,
+      "scale": 0.95
+    }
+  ],
+  "rocks": [
+    {
+      "x": -46,
+      "z": 40,
+      "yaw": 0.5,
+      "scale": 1
+    },
+    {
+      "x": -42,
+      "z": 36,
+      "yaw": 2.1,
+      "scale": 0.75
+    },
+    {
+      "x": -50,
+      "z": 44,
+      "yaw": 3,
+      "scale": 1.25
+    },
+    {
+      "x": -44,
+      "z": 46,
+      "yaw": 1.3,
+      "scale": 0.9
+    },
+    {
+      "x": -48,
+      "z": 42,
+      "yaw": 5,
+      "scale": 0.65
+    }
+  ],
+  "oreRocks": [
+    {
+      "name": "iron",
+      "defs": [
+        {
+          "x": 60,
+          "z": 55,
+          "yaw": 0.3,
+          "scale": 1
+        },
+        {
+          "x": 64,
+          "z": 51,
+          "yaw": 1.9,
+          "scale": 0.7
+        },
+        {
+          "x": 66,
+          "z": 59,
+          "yaw": 2.7,
+          "scale": 1.2
+        },
+        {
+          "x": 62,
+          "z": 58,
+          "yaw": 3.9,
+          "scale": 0.85
+        },
+        {
+          "x": 68,
+          "z": 56,
+          "yaw": 4.8,
+          "scale": 0.6
+        }
+      ]
+    },
+    {
+      "name": "silver",
+      "defs": [
+        {
+          "x": -80,
+          "z": 30,
+          "yaw": 0.5,
+          "scale": 1
+        },
+        {
+          "x": -76,
+          "z": 26,
+          "yaw": 1.9,
+          "scale": 0.75
+        },
+        {
+          "x": -84,
+          "z": 35,
+          "yaw": 2.9,
+          "scale": 1.25
+        },
+        {
+          "x": -75,
+          "z": 35,
+          "yaw": 3.9,
+          "scale": 0.9
+        },
+        {
+          "x": -82,
+          "z": 26,
+          "yaw": 5.1,
+          "scale": 0.65
+        }
+      ]
+    },
+    {
+      "name": "gold",
+      "defs": [
+        {
+          "x": -70,
+          "z": -40,
+          "yaw": 0.5,
+          "scale": 1
+        },
+        {
+          "x": -66,
+          "z": -44,
+          "yaw": 1.9,
+          "scale": 0.75
+        },
+        {
+          "x": -74,
+          "z": -35,
+          "yaw": 2.9,
+          "scale": 1.25
+        },
+        {
+          "x": -65,
+          "z": -35,
+          "yaw": 3.9,
+          "scale": 0.9
+        },
+        {
+          "x": -72,
+          "z": -44,
+          "yaw": 5.1,
+          "scale": 0.65
+        }
+      ]
+    },
+    {
+      "name": "mythril",
+      "defs": [
+        {
+          "x": 75,
+          "z": -35,
+          "yaw": 0.5,
+          "scale": 1
+        },
+        {
+          "x": 79,
+          "z": -39,
+          "yaw": 1.9,
+          "scale": 0.75
+        },
+        {
+          "x": 71,
+          "z": -30,
+          "yaw": 2.9,
+          "scale": 1.25
+        },
+        {
+          "x": 80,
+          "z": -30,
+          "yaw": 3.9,
+          "scale": 0.9
+        },
+        {
+          "x": 73,
+          "z": -39,
+          "yaw": 5.1,
+          "scale": 0.65
+        }
+      ]
+    },
+    {
+      "name": "adamantite",
+      "defs": [
+        {
+          "x": -15,
+          "z": -80,
+          "yaw": 0.5,
+          "scale": 1
+        },
+        {
+          "x": -11,
+          "z": -84,
+          "yaw": 1.9,
+          "scale": 0.75
+        },
+        {
+          "x": -19,
+          "z": -75,
+          "yaw": 2.9,
+          "scale": 1.25
+        },
+        {
+          "x": -10,
+          "z": -75,
+          "yaw": 3.9,
+          "scale": 0.9
+        },
+        {
+          "x": -17,
+          "z": -84,
+          "yaw": 5.1,
+          "scale": 0.65
+        }
+      ]
+    },
+    {
+      "name": "coal",
+      "defs": [
+        {
+          "x": 45,
+          "z": -70,
+          "yaw": 0.5,
+          "scale": 1
+        },
+        {
+          "x": 49,
+          "z": -74,
+          "yaw": 1.9,
+          "scale": 0.75
+        },
+        {
+          "x": 41,
+          "z": -65,
+          "yaw": 2.9,
+          "scale": 1.25
+        },
+        {
+          "x": 50,
+          "z": -65,
+          "yaw": 3.9,
+          "scale": 0.9
+        },
+        {
+          "x": 43,
+          "z": -74,
+          "yaw": 5.1,
+          "scale": 0.65
+        }
+      ]
+    }
+  ],
+  "workbenches": [
+    {
+      "x": 14,
+      "z": 16,
+      "yaw": 0.6,
+      "scale": 1
+    }
+  ],
+  "smithyOvens": [
+    {
+      "x": -12,
+      "z": 18,
+      "yaw": 0.8,
+      "scale": 1
+    }
+  ]
+}

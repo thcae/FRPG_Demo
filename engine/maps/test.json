@@ -1,0 +1,245 @@
+{
+  "name": "test",
+  "title": "test",
+  "description": "test",
+  "spawn": {
+    "x": 0,
+    "z": 0
+  },
+  "placedBuildings": [],
+  "models": [],
+  "chests": [
+    {
+      "type": "normal",
+      "pos": {
+        "x": 8,
+        "z": -10
+      },
+      "inventory": [
+        {
+          "id": "bone",
+          "count": 2
+        },
+        {
+          "id": "gold",
+          "count": 15
+        },
+        {
+          "id": "pickaxe_wood_oak",
+          "count": 1
+        },
+        {
+          "id": "pickaxe_stone",
+          "count": 1
+        },
+        {
+          "id": "pickaxe_iron",
+          "count": 1
+        },
+        {
+          "id": "pickaxe_silver",
+          "count": 1
+        },
+        {
+          "id": "pickaxe_gold",
+          "count": 1
+        },
+        {
+          "id": "pickaxe_mythril",
+          "count": 1
+        },
+        {
+          "id": "pickaxe_adamantite",
+          "count": 1
+        },
+        {
+          "id": "axe_wood_fir",
+          "count": 1
+        },
+        {
+          "id": "axe_wood_oak",
+          "count": 1
+        },
+        {
+          "id": "axe_stone",
+          "count": 1
+        },
+        {
+          "id": "axe_iron",
+          "count": 1
+        },
+        {
+          "id": "axe_silver",
+          "count": 1
+        },
+        {
+          "id": "axe_gold",
+          "count": 1
+        },
+        {
+          "id": "axe_mythril",
+          "count": 1
+        },
+        {
+          "id": "axe_adamantite",
+          "count": 1
+        },
+        {
+          "id": "hammer_stone",
+          "count": 1
+        },
+        {
+          "id": "hammer_iron",
+          "count": 1
+        },
+        {
+          "id": "hammer_silver",
+          "count": 1
+        },
+        {
+          "id": "hammer_gold",
+          "count": 1
+        },
+        {
+          "id": "hammer_mythril",
+          "count": 1
+        },
+        {
+          "id": "hammer_adamantite",
+          "count": 1
+        }
+      ]
+    },
+    {
+      "type": "normal",
+      "pos": {
+        "x": -18,
+        "z": -12
+      },
+      "inventory": [
+        {
+          "id": "stone",
+          "count": 2
+        },
+        {
+          "id": "scroll",
+          "count": 2
+        },
+        {
+          "id": "gold",
+          "count": 25
+        }
+      ]
+    },
+    {
+      "type": "loot",
+      "pos": {
+        "x": 20,
+        "z": 10
+      },
+      "inventory": [
+        {
+          "id": "pickaxe_silver",
+          "count": 1
+        },
+        {
+          "id": "gold",
+          "count": 40
+        },
+        {
+          "id": "scroll",
+          "count": 2
+        }
+      ]
+    },
+    {
+      "type": "loot",
+      "pos": {
+        "x": -20,
+        "z": 18
+      },
+      "inventory": [
+        {
+          "id": "axe_gold",
+          "count": 1
+        },
+        {
+          "id": "gold",
+          "count": 30
+        },
+        {
+          "id": "stone",
+          "count": 2
+        }
+      ]
+    },
+    {
+      "type": "normal",
+      "pos": {
+        "x": -5.047461235153532,
+        "z": -12.639101939183298
+      },
+      "inventory": []
+    }
+  ],
+  "npcs": [
+    {
+      "name": "Mira",
+      "role": "shop",
+      "pos": {
+        "x": -10,
+        "z": 6
+      },
+      "lvl": 10,
+      "inventory": [
+        {
+          "id": "pickaxe_iron",
+          "count": 2,
+          "price": 40
+        },
+        {
+          "id": "axe_iron",
+          "count": 2,
+          "price": 30
+        },
+        {
+          "id": "hammer_iron",
+          "count": 2,
+          "price": 30
+        },
+        {
+          "id": "scroll",
+          "count": 4,
+          "price": 12
+        }
+      ],
+      "quests": []
+    },
+    {
+      "name": "Elder Thorne",
+      "role": "quest",
+      "pos": {
+        "x": -2,
+        "z": 12
+      },
+      "lvl": 10,
+      "inventory": [
+        {
+          "id": "bone",
+          "count": 3,
+          "price": 0
+        },
+        {
+          "id": "gold",
+          "count": 10,
+          "price": 0
+        }
+      ],
+      "quests": [
+        "rat-cull",
+        "treasure-haul"
+      ]
+    }
+  ],
+  "enemies": []
+}
