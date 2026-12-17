@@ -134,7 +134,7 @@ export class Sky {
 
   // Day texture: transparent background, only Polaris; the five eyes are sprites.
   _makeDayTexture() {
-    const W = 1024, H = 512;
+    const W = 4096, H = 2048;
     const canvas = document.createElement('canvas');
     canvas.width = W; canvas.height = H;
     const ctx = canvas.getContext('2d');
@@ -240,7 +240,7 @@ export class Sky {
   // Procedural night-sky texture: higher resolution, denser star field,
   // and a proper Milky-Way band (dense, thin, slightly clumpy).
   _makeNightTexture() {
-    const W = 1024, H = 512;
+    const W = 4096, H = 2048;
     const canvas = document.createElement('canvas');
     canvas.width = W; canvas.height = H;
     const ctx = canvas.getContext('2d');
