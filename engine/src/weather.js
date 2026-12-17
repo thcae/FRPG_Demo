@@ -42,9 +42,9 @@ const TIER_SPEC = {
   0: { cloudCount: 0,   cloudSize: [0, 0],     cloudAlpha: 0,   cloudColor: 0xffffff, rainRate: 0,   rainGravity: 0,  rainLifetime: null },
   1: { cloudCount: 28,  cloudSize: [110, 190], cloudAlpha: 0.55, cloudColor: 0xf2f7fc, rainRate: 0,   rainGravity: 0,  rainLifetime: null },
   2: { cloudCount: 60,  cloudSize: [130, 220], cloudAlpha: 0.62, cloudColor: 0xdde6f0, rainRate: 0,   rainGravity: 0,  rainLifetime: null },
-  3: { cloudCount: 95,  cloudSize: [150, 250], cloudAlpha: 0.68, cloudColor: 0xc6d3e2, rainRate: 45,  rainGravity: 22, rainLifetime: [2.5, 4.0] },
-  4: { cloudCount: 130, cloudSize: [170, 280], cloudAlpha: 0.74, cloudColor: 0x9fb0c4, rainRate: 130, rainGravity: 24, rainLifetime: [2.5, 4.2] },
-  5: { cloudCount: 160, cloudSize: [185, 300], cloudAlpha: 0.80, cloudColor: 0x5d6f86, rainRate: 170, rainGravity: 26, rainLifetime: [2.6, 4.4] },
+  3: { cloudCount: 95,  cloudSize: [150, 250], cloudAlpha: 0.68, cloudColor: 0xc6d3e2, rainRate: 450,  rainGravity: 22, rainLifetime: [2.5, 4.0] },
+  4: { cloudCount: 130, cloudSize: [170, 280], cloudAlpha: 0.74, cloudColor: 0x9fb0c4, rainRate: 1300, rainGravity: 24, rainLifetime: [2.5, 4.2] },
+  5: { cloudCount: 160, cloudSize: [185, 300], cloudAlpha: 0.80, cloudColor: 0x5d6f86, rainRate: 1700, rainGravity: 26, rainLifetime: [2.6, 4.4] },
 };
 
 /* Puffy cloud sprite: lumpy, elongated cluster of blobs drawn once per
@@ -181,9 +181,9 @@ let currentSlot = -1;
 let initialized = false;
 
 function originFor(pos) {
-  // Rain spawn layer: lower than clouds so drops fall to the ground in ~3s
-  // and erupt in micro-splashes on contact.
-  return { x: pos.x, y: pos.y + 95, z: pos.z };
+  // Rain spawn layer: at the cloud cover (~180 above the player), so drops
+  // fall from the clouds and erupt in micro-splashes on contact.
+  return { x: pos.x, y: pos.y + 160, z: pos.z };
 }
 
 function originForMist(pos) {
@@ -238,54 +238,55 @@ function makeCloudSpec(tier, altitude, index) {
 
 function makeRainSpec(tier) {
   const spec = TIER_SPEC[tier];
-  const rate = tier === 3 ? 34 : tier === 5 ? 128 : 92;   // drops/sec — reaching the ground at ~3s
+  const rate = tier === 3 ? 340 : tier === 5 ? 1280 : 920;   // drops/sec — reaching the ground at ~3s
   const gravity = tier === 3 ? 20 : tier === 5 ? 26 : 24;
-  const lifetime = tier === 3 ? [2.6, 3.3] : tier === 5 ? [2.8, 3.8] : [2.8, 3.5];
+  const lifetime = tier === 3 ? [3.7, 4.0] : tier === 5 ? [3.4, 3.8] : [3.6, 3.9];
   return {
     id: rainEmitterId,
     position: originFor(state.pos),
     rate,
     lifetime,
-    size: [0.40, 0.70],
+    size: [0.08, 0.15],
     alpha: 0.85,
-    colorStart: 0xbbd8ee,
-    colorEnd: 0x5f7fa0,
+    colorStart: 0xd8e0e8,
+    colorEnd: 0x6f7e90,
     gravity,
     drag: 0.0,
     spread: CLOUD_SPREAD * 0.95,
     speed: 2.6,
-    direction: new THREE.Vector3(0.16, -1, 0.07),  // direct fall with slight wind lean
+    direction: new THREE.Vector3(1, -1, 0),  // fall with wind lean, same direction as cloud drift (+x)
+    uniformVelocity: true,  // all drops fall the same way
     texture: getRainStreakTexture(),
     fadeIn: 0.18,
     blending: THREE.NormalBlending,
-    maxParticles: tier === 3 ? 360 : 560,
+    maxParticles: tier === 3 ? 3600 : 5600,
     depthWrite: false,
     renderOrder: 12.5,
     splash: {
       texture: getPetalTexture(),
-      count: 3,
-      spread: 0.45,
-      size: [0.07, 0.16],
-      speed: 2.8,
-      gravity: 44,
-      lifetime: [0.22, 0.42],
-      alpha: 0.85,
-      colorStart: 0xf3f9ff,
-      colorEnd: 0x9ec4da,
-      fadeIn: 0.04,
+      count: 5,
+      spread: 0.22,
+      size: [0.03, 0.075],
+      speed: 2.6,
+      gravity: 60,
+      lifetime: [0.24, 0.44],
+      alpha: 0.95,
+      colorStart: 0xe6ecf2,
+      colorEnd: 0x8395a6,
+      fadeIn: 0.03,
       sizeGrowth: 0.0,
-      maxParticles: tier === 3 ? 240 : 320,
+      maxParticles: tier === 3 ? 3200 : 4200,
       renderOrder: 12.6,
       ripple: {
         texture: getRippleTexture(),
-        size: [0.14, 0.26],
-        alpha: 0.5,
-        lifetime: [0.28, 0.45],
-        sizeGrowth: 3.4,
-        colorStart: 0xeaf4fb,
-        colorEnd: 0x8fb6cf,
+        size: [0.09, 0.16],
+        alpha: 0.55,
+        lifetime: [0.28, 0.46],
+        sizeGrowth: 2.8,
+        colorStart: 0xdde5ec,
+        colorEnd: 0x7d8ea0,
         fadeIn: 0.03,
-        maxParticles: 64,
+        maxParticles: 640,
         renderOrder: 12.6,
       },
     },
@@ -308,7 +309,7 @@ function makeMistSpec(tier) {
     drag: 0.12,
     spread: CLOUD_SPREAD * 0.85,
     speed: 1.35,
-    direction: new THREE.Vector3(0.30, -1, 0.18),  // slow wind-leaned drift
+    direction: new THREE.Vector3(1, -1, 0),  // slow drift leaning the same way as the wind/clouds (+x)
     texture: getRainStreakTexture(),
     fadeIn: 0.7,
     blending: THREE.NormalBlending,
@@ -334,7 +335,7 @@ function makeWetSpec(tier) {
     drag: 0.0,
     spread: CLOUD_SPREAD * 0.62,
     speed: 0.10,
-    direction: new THREE.Vector3(0.06, 1, 0.05),
+    direction: new THREE.Vector3(1, 1, 0),  // haze drifting the same way as the wind/clouds (+x)
     texture: getSpriteTexture(),
     fadeIn: 0.9,
     blending: THREE.NormalBlending,

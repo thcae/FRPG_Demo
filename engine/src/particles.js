@@ -46,23 +46,31 @@ export function getPetalTexture() {
   const canvas = document.createElement('canvas');
   canvas.width = W; canvas.height = H;
   const g = canvas.getContext('2d');
-  // teardrop: bright head, tapered tail
+  // teardrop: bright head tapering to a sharp tail — a realistic mini-droplet.
   const grad = g.createLinearGradient(0, 0, 0, H);
   grad.addColorStop(0, 'rgba(255,255,255,1.0)');
-  grad.addColorStop(0.45, 'rgba(255,255,255,0.7)');
+  grad.addColorStop(0.30, 'rgba(255,255,255,0.85)');
+  grad.addColorStop(0.62, 'rgba(255,255,255,0.45)');
   grad.addColorStop(1, 'rgba(255,255,255,0.0)');
   g.fillStyle = grad;
   g.beginPath();
-  g.ellipse(W/2, H*0.38, W*0.42, H*0.34, 0, 0, Math.PI*2);
+  g.ellipse(W/2, H*0.34, W*0.46, H*0.30, 0, 0, Math.PI*2);
+  g.fill();
+  // taper the tail into a sharp point
+  g.beginPath();
+  g.moveTo(W*0.14, H*0.44);
+  g.lineTo(W/2, H*0.98);
+  g.lineTo(W*0.86, H*0.44);
+  g.closePath();
   g.fill();
   // bright round head
-  g.fillStyle = 'rgba(255,255,255,0.95)';
-  g.beginPath(); g.arc(W/2, H*0.30, W*0.24, 0, Math.PI*2); g.fill();
-  // taper bottom
+  g.fillStyle = 'rgba(255,255,255,0.98)';
+  g.beginPath(); g.arc(W/2, H*0.28, W*0.26, 0, Math.PI*2); g.fill();
+  // soften the edges
   g.globalCompositeOperation = 'destination-in';
   const mask = g.createLinearGradient(0, 0, 0, H);
   mask.addColorStop(0, 'rgba(0,0,0,0.95)');
-  mask.addColorStop(1, 'rgba(0,0,0,0.35)');
+  mask.addColorStop(1, 'rgba(0,0,0,0.30)');
   g.fillStyle = mask; g.fillRect(0, 0, W, H);
   g.globalCompositeOperation = 'source-over';
   petalTex = new THREE.CanvasTexture(canvas);
@@ -80,15 +88,16 @@ export function getRippleTexture() {
   const canvas = document.createElement('canvas');
   canvas.width = W; canvas.height = H;
   const g = canvas.getContext('2d');
-  g.strokeStyle = 'rgba(255,255,255,0.85)';
-  g.lineWidth = 4;
+  g.strokeStyle = 'rgba(255,255,255,0.75)';
+  g.lineWidth = 2.5;
   g.beginPath();
-  g.arc(W/2, H/2, W*0.38, 0, Math.PI*2);
+  g.arc(W/2, H/2, W*0.40, 0, Math.PI*2);
   g.stroke();
-  // fade the ring outward
+  // soft inner glow + fade the ring outward
   g.globalCompositeOperation = 'destination-in';
-  const fade = g.createRadialGradient(W/2, H/2, W*0.30, W/2, H/2, W*0.46);
-  fade.addColorStop(0, 'rgba(0,0,0,0.95)');
+  const fade = g.createRadialGradient(W/2, H/2, W*0.28, W/2, H/2, W*0.50);
+  fade.addColorStop(0, 'rgba(0,0,0,0.90)');
+  fade.addColorStop(0.60, 'rgba(0,0,0,1.0)');
   fade.addColorStop(1, 'rgba(0,0,0,0.0)');
   g.fillStyle = fade;
   g.fillRect(0, 0, W, H);
@@ -198,7 +207,7 @@ class Emitter {
     this.splash = spec.splash ? new SplashPool(spec.splash) : null;
     if (this.splash) {
       this.splashPoints = this.splash.points;
-      this.splashRipplePoints = this.splash.ripplePoints;
+      this.splashRippleGroup = this.splash.rippleGroup;
     }
     this.origin = spec.follow ? { ref: spec.follow } : { ref: null, x: spec.position?.x ?? 0, y: spec.position?.y ?? 0, z: spec.position?.z ?? 0 };
   }
@@ -415,11 +424,10 @@ class SplashPool {
     this.points.renderOrder = spec.renderOrder ?? 12.6;
     this.points.name = 'particles:splash-specks';
 
-    // ripple pool
+    // ripple pool — flat ground rings (not billboards): one ring mesh per ripple
     this.rippleMax = spec.ripple?.maxParticles ?? 48;
     this.ripple = {
       positions: new Float32Array(this.rippleMax * 3),
-      velocities: new Float32Array(this.rippleMax * 3),
       life: new Float32Array(this.rippleMax),
       maxLife: new Float32Array(this.rippleMax),
       size: new Float32Array(this.rippleMax),
@@ -428,19 +436,33 @@ class SplashPool {
       alphas: new Float32Array(this.rippleMax),
       cursor: 0,
       aliveCount: 0,
+      meshes: [],
     };
-    const rgeo = new THREE.BufferGeometry();
-    rgeo.setAttribute('position', new THREE.BufferAttribute(this.ripple.positions, 3));
-    rgeo.setAttribute('aSize', new THREE.BufferAttribute(this.ripple.size, 1));
-    rgeo.setAttribute('aColor', new THREE.BufferAttribute(this.ripple.colors, 3));
-    rgeo.setAttribute('aAlpha', new THREE.BufferAttribute(this.ripple.alphas, 1));
-    rgeo.setDrawRange(0, this.rippleMax);
+    const rippleTex = spec.ripple?.texture ?? getRippleTexture();
+    const rippleMat = new THREE.MeshBasicMaterial({
+      map: rippleTex,
+      transparent: true,
+      depthWrite: false,
+      depthTest: true,
+      blending: THREE.NormalBlending,
+      opacity: 0,
+    });
+    const rgeo = new THREE.PlaneGeometry(1, 1);
+    for (let i = 0; i < this.rippleMax; i++) {
+      const mat = rippleMat.clone();
+      mat.opacity = 0;
+      const mesh = new THREE.Mesh(rgeo, mat);
+      mesh.rotation.x = -Math.PI / 2;        // lie flat on the ground
+      mesh.renderOrder = (spec.renderOrder ?? 12.6) + 1;
+      mesh.frustumCulled = false;
+      mesh.visible = false;
+      this.ripple.meshes.push(mesh);
+    }
     this.rippleGeometry = rgeo;
-    this.rippleMaterial = makeSplashMaterial(spec.ripple?.texture ?? getRippleTexture(), spec.ripple?.alphaOnly ?? false);
-    this.ripplePoints = new THREE.Points(this.rippleGeometry, this.rippleMaterial);
-    this.ripplePoints.frustumCulled = false;
-    this.ripplePoints.renderOrder = spec.renderOrder ?? 12.6;
-    this.ripplePoints.name = 'particles:splash-ripple';
+    this.rippleMaterial = rippleMat;
+    this.rippleGroup = new THREE.Group();
+    this.rippleGroup.name = 'particles:splash-ripple';
+    for (let i = 0; i < this.rippleMax; i++) this.rippleGroup.add(this.ripple.meshes[i]);
   }
 
   spawnAt(px, py, pz) {
@@ -467,7 +489,7 @@ class SplashPool {
       this.positions[i3 + 1] = py + 0.02;
       this.positions[i3 + 2] = pz + randomIn(-spread, spread) * 0.3;
       this.velocities[i3] = randomIn(-spreadMag, spreadMag);
-      this.velocities[i3 + 1] = randomIn(1.0, 3.2);
+      this.velocities[i3 + 1] = randomIn(0.7, 2.0);
       this.velocities[i3 + 2] = randomIn(-spreadMag, spreadMag);
       const sz = randomIn(sizeMin, sizeMax);
       this.size[i] = sz;
@@ -479,11 +501,10 @@ class SplashPool {
       this.alphas[i] = 0;
       if (!wasAlive) this.aliveCount++;
     }
-    // ripple
+    // ripple — flat ring on the ground
     const rp = spec.ripple;
     if (rp) {
-      const max = this.ripple.aliveCount + 1;
-      if (this.ripple.aliveCount < this.ripple.life.length) {
+      if (this.ripple.aliveCount < this.rippleMax) {
         const i = this.ripple.cursor;
         this.ripple.cursor = (this.ripple.cursor + 1) % this.rippleMax;
         const i3 = i * 3;
@@ -495,7 +516,6 @@ class SplashPool {
         this.ripple.positions[i3] = px;
         this.ripple.positions[i3 + 1] = py + 0.015;
         this.ripple.positions[i3 + 2] = pz;
-        this.ripple.velocities[i3] = 0; this.ripple.velocities[i3 + 1] = 0; this.ripple.velocities[i3 + 2] = 0;
         const szMin = rp.size?.[0] ?? rp.size;
         const szMax = rp.size?.[1] ?? rp.size;
         const sz = randomIn(szMin, szMax);
@@ -506,6 +526,12 @@ class SplashPool {
         const col = new THREE.Color(c0).lerp(new THREE.Color(c1), Math.random());
         this.ripple.colors[i3] = col.r; this.ripple.colors[i3 + 1] = col.g; this.ripple.colors[i3 + 2] = col.b;
         this.ripple.alphas[i] = 0;
+        const mesh = this.ripple.meshes[i];
+        mesh.position.set(px, py + 0.015, pz);
+        mesh.visible = true;
+        mesh.material.opacity = 0;
+        mesh.material.color = col;
+        mesh.scale.set(sz, sz, 1);
         this.ripple.aliveCount++;
       }
     }
@@ -547,36 +573,35 @@ class SplashPool {
 
     const rp = this.spec.ripple;
     if (rp) {
-      const rg = rp.gravity ?? 0;
       const sizeGrowthR = rp.sizeGrowth ?? 3.2;
       const baseAlphaR = rp.alpha ?? 0.6;
       const fadeInR = rp.fadeIn ?? 0.03;
       const rmax = this.rippleMax;
       for (let i = 0; i < rmax; i++) {
-        if (this.ripple.life[i] <= 0) { this.ripple.alphas[i] = 0; continue; }
+        if (this.ripple.life[i] <= 0) {
+          const m0 = this.ripple.meshes[i];
+          if (m0.visible) m0.visible = false;
+          this.ripple.alphas[i] = 0;
+          continue;
+        }
         this.ripple.life[i] -= dt;
         if (this.ripple.life[i] <= 0) {
           this.ripple.aliveCount = Math.max(0, this.ripple.aliveCount - 1);
           this.ripple.alphas[i] = 0;
+          this.ripple.meshes[i].visible = false;
           continue;
         }
         const total = this.ripple.maxLife[i];
         const age = total - this.ripple.life[i];
         const t = age / total;
         const fin = Math.min(age / fadeInR, 1.0);
-        const i3 = i * 3;
-        this.ripple.velocities[i3 + 1] -= rg * dt;
-        this.ripple.positions[i3 + 1] += this.ripple.velocities[i3 + 1] * dt;
-        this.ripple.size[i] = this.ripple.baseSize[i] * (1.0 + sizeGrowthR * t);
         const rem = this.ripple.life[i] / total;
+        const sz = this.ripple.baseSize[i] * (1.0 + sizeGrowthR * t);
+        const mesh = this.ripple.meshes[i];
+        mesh.scale.set(sz, sz, 1);
+        mesh.material.opacity = baseAlphaR * fin * rem;
         this.ripple.alphas[i] = baseAlphaR * fin * rem;
       }
-      this.rippleGeometry.attributes.position.needsUpdate = true;
-      this.rippleGeometry.attributes.aSize.needsUpdate = true;
-      this.rippleGeometry.attributes.aColor.needsUpdate = true;
-      this.rippleGeometry.attributes.aAlpha.needsUpdate = true;
-      this.rippleMaterial.uniforms.uScale.value = uScale;
-      this.rippleMaterial.uniforms.uMaxPoint.value = uMaxPoint;
     }
 
     this.geometry.attributes.position.needsUpdate = true;
@@ -591,12 +616,14 @@ class SplashPool {
   dispose(scene) {
     if (scene) {
       scene.remove(this.points);
-      scene.remove(this.ripplePoints);
+      scene.remove(this.rippleGroup);
     }
     this.geometry.dispose();
     this.material.dispose();
     this.rippleGeometry.dispose();
     this.rippleMaterial.dispose();
+    this.rippleGroup.remove();
+    for (let i = 0; i < this.rippleMax; i++) this.ripple.meshes[i].material.dispose();
   }
 }
 
@@ -610,9 +637,9 @@ function getRegistry() {
 export function makeEmitterSpec(preset, position = null, overrides = {}) {
   const presets = {
     rain: {
-      rate: 60, lifetime: [2.5, 4.0], size: [0.35, 0.8], alpha: 0.55,
-      colorStart: 0x8fb8d8, colorEnd: 0x5a84a8, gravity: 6.0, drag: 0.0,
-      spread: 0.2, speed: 2.0, direction: new THREE.Vector3(0, 1, 0),
+      rate: 600, lifetime: [2.5, 4.0], size: [0.07, 0.16], alpha: 0.55,
+      colorStart: 0x9fb2c2, colorEnd: 0x5f6f7d, gravity: 6.0, drag: 0.0,
+      spread: 0.2, speed: 2.0, direction: new THREE.Vector3(1, -1, 0), uniformVelocity: true,
       blending: THREE.NormalBlending,
     },
     snow: {
@@ -663,7 +690,7 @@ export function addEmitter(spec) {
   ctx.scene.add(emitter.points);
   if (emitter.splash) {
     ctx.scene.add(emitter.splash.points);
-    ctx.scene.add(emitter.splash.ripplePoints);
+    ctx.scene.add(emitter.splash.rippleGroup);
   }
   return emitter;
 }
