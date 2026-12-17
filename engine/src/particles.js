@@ -41,6 +41,7 @@ const VERT = /* glsl */`
   attribute vec3 aColor;
   attribute float aAlpha;
   uniform float uScale;
+  uniform float uMaxPoint;   // hardware gl_PointSize limit (queried from the GPU)
   varying vec3 vColor;
   varying float vAlpha;
   void main() {
@@ -48,13 +49,14 @@ const VERT = /* glsl */`
     vAlpha = aAlpha;
     vec4 mv = modelViewMatrix * vec4(position, 1.0);
     float depth = -mv.z;
-    if (depth < 1.0) {
-      // points behind / at the camera: discard instead of giant point sizes
+    if (depth < 1.0 || aSize <= 0.0) {
+      // points behind / at the camera, or dead particles: park them outside the
+      // clip volume. (gl_PointSize 0 is undefined on some drivers, so use 1.)
       gl_Position = vec4(0.0, 0.0, 2.0, 1.0);
-      gl_PointSize = 0.0;
+      gl_PointSize = 1.0;
       return;
     }
-    gl_PointSize = min(aSize * uScale / depth, 400.0);
+    gl_PointSize = clamp(aSize * uScale / depth, 1.0, min(400.0, uMaxPoint));
     gl_Position = projectionMatrix * mv;
   }
 `;
@@ -77,6 +79,7 @@ function makeMaterial(spec) {
     fragmentShader: FRAG,
     uniforms: {
       uScale: { value: 1.0 },
+      uMaxPoint: { value: 64.0 },
       uTex: { value: spec.texture ?? getSpriteTexture() },
     },
     transparent: true,
@@ -197,8 +200,13 @@ class Emitter {
       this.cursor = (this.cursor + 1) % this.maxParticles;
       const wasAlive = this.life[i] > 0;
       const total = randomIn(spec.lifetime[0] ?? spec.lifetime, spec.lifetime[1] ?? (spec.lifetime + 0.5));
-      const age = randomIn(0, fadeIn);
       const px = randomIn(region.x0, region.x1);
+      // ageByX: age matches how far the particle would have drifted from the
+      // x0 spawn edge, so the cover starts in steady state (and clouds near
+      // the far edge are already close to the end of their life).
+      const age = region.ageByX
+        ? total * Math.min(0.95, Math.max(0, (px - region.x0) / (region.x1 - region.x0)))
+        : randomIn(0, fadeIn);
       const py = region.y + randomIn(-region.ySpread, region.ySpread);
       const pz = randomIn(region.z0, region.z1);
       this.initParticle(i, px, py, pz, total, age, wasAlive);
@@ -250,7 +258,11 @@ class Emitter {
       this.positions[i3 + 2] += this.velocities[i3 + 2] * dt;
       const scale = 1.0 + sizeGrowth * t;
       this.size[i] = this.baseSize[i] * scale;
-      this.alphas[i] = baseAlpha * fadeIn * (this.life[i] / total);
+      // fade-out: linear over the whole life by default, or only over the last
+      // `fadeOutFrac` of it when the spec asks for that (used by clouds)
+      const remaining = this.life[i] / total;
+      const fadeOut = spec.fadeOutFrac ? Math.min(remaining / spec.fadeOutFrac, 1.0) : remaining;
+      this.alphas[i] = baseAlpha * fadeIn * fadeOut;
     }
 
     this.geometry.attributes.position.needsUpdate = true;
@@ -346,6 +358,20 @@ export function clearParticles() {
   list.length = 0;
 }
 
+// Largest point size the GPU can actually draw (WebGL only guarantees 1).
+let hwMaxPoint = null;
+function getMaxPointSize() {
+  if (hwMaxPoint !== null) return hwMaxPoint;
+  try {
+    const gl = ctx.renderer.getContext();
+    const r = gl.getParameter(gl.ALIASED_POINT_SIZE_RANGE);
+    hwMaxPoint = Math.max(1, r && r[1] ? r[1] : 64);
+  } catch (e) {
+    hwMaxPoint = 64;
+  }
+  return hwMaxPoint;
+}
+
 export function updateParticles(dt) {
   const list = getRegistry();
   if (!ctx.scene) return;
@@ -362,5 +388,6 @@ export function updateParticles(dt) {
     const fov = ctx.camera?.fov ?? 60;
     const height = ctx.renderer?.domElement?.height ?? 1;
     e.material.uniforms.uScale.value = height / (2.0 * Math.tan(THREE.MathUtils.degToRad(fov * 0.5)));
+    e.material.uniforms.uMaxPoint.value = getMaxPointSize();
   }
 }

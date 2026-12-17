@@ -18,34 +18,43 @@ export const WEATHER_TIERS = ['clear', 'slightly cloudy', 'cloudy', 'little rain
 
 const WEATHER_SLOT_INGAME_SECONDS = 900; // one weather slot = 15 ingame minutes (= 225 real seconds)
 
-// cloud altitude and spread; clouds drift horizontally above the player
+// Cloud layout. Everything here must stay inside what the renderer can show:
+//   - camera far plane is 2000 (main.js) and the sky dome radius is 780 (sky.js),
+//     so cloud layers sit well below the dome and the cover stays within a
+//     bit over one map-width of the player.
+//   - each cloud is a big soft sprite, so a few dozen per layer fill the sky.
+//     (Thousands of tiny sprites spread over ~10x the map look like confetti,
+//     are mostly past the far plane, and cost a lot of per-frame CPU/overdraw.)
 const CLOUD_SPREAD = 60;
+const CLOUD_EXTENT = MAP_SIZE * 1.2;   // half-width of the cloud cover (world units)
 const CLOUD_BASE_SPEED = 3.5;  // wind drift speed (units/sec) at the lowest cover
 const CLOUD_SPEED_STEP = 1.0;  // each cover is a bit faster the higher it is
-const CLOUD_RATE = [1.5, 2.5, 4.0, 5.5]; // particles/sec per tier
-const CLOUD_MAX_PARTICLES = 2000;
+const CLOUD_MAX_PARTICLES = 160; // per layer; must exceed the largest cloudCount below
 
 const TIER_SPEC = {
-  0: { cloudRate: 0,  cloudSize: [0, 0],  cloudAlpha: 0,   cloudColor: 0xffffff, rainRate: 0,   rainGravity: 0,  rainLifetime: null },
-  1: { cloudRate: CLOUD_RATE[0], cloudSize: [14, 26], cloudAlpha: 0.55, cloudColor: 0xf2f7fc, rainRate: 0,   rainGravity: 0,  rainLifetime: null },
-  2: { cloudRate: CLOUD_RATE[1], cloudSize: [18, 32], cloudAlpha: 0.62, cloudColor: 0xdde6f0, rainRate: 0,   rainGravity: 0,  rainLifetime: null },
-  3: { cloudRate: CLOUD_RATE[2], cloudSize: [18, 34], cloudAlpha: 0.68, cloudColor: 0xc6d3e2, rainRate: 45,  rainGravity: 22, rainLifetime: [2.5, 4.0] },
-  4: { cloudRate: CLOUD_RATE[3], cloudSize: [20, 38], cloudAlpha: 0.74, cloudColor: 0x9fb0c4, rainRate: 130, rainGravity: 24, rainLifetime: [2.5, 4.2] },
+  0: { cloudCount: 0,   cloudSize: [0, 0],     cloudAlpha: 0,   cloudColor: 0xffffff, rainRate: 0,   rainGravity: 0,  rainLifetime: null },
+  1: { cloudCount: 28,  cloudSize: [110, 190], cloudAlpha: 0.55, cloudColor: 0xf2f7fc, rainRate: 0,   rainGravity: 0,  rainLifetime: null },
+  2: { cloudCount: 60,  cloudSize: [130, 220], cloudAlpha: 0.62, cloudColor: 0xdde6f0, rainRate: 0,   rainGravity: 0,  rainLifetime: null },
+  3: { cloudCount: 95,  cloudSize: [150, 250], cloudAlpha: 0.68, cloudColor: 0xc6d3e2, rainRate: 45,  rainGravity: 22, rainLifetime: [2.5, 4.0] },
+  4: { cloudCount: 130, cloudSize: [170, 280], cloudAlpha: 0.74, cloudColor: 0x9fb0c4, rainRate: 130, rainGravity: 24, rainLifetime: [2.5, 4.2] },
 };
 
 /* Puffy cloud sprite: soft cluster of blobs drawn once, reused by every cloud particle. */
 let cloudTex = null;
 function getCloudTexture() {
   if (cloudTex) return cloudTex;
-  const W = 256, H = 160;
+  // Square on purpose: particles are point sprites (always square), so a
+  // non-square canvas would be stretched into teardrop shapes.
+  const W = 256, H = 256;
   const canvas = document.createElement('canvas');
   canvas.width = W; canvas.height = H;
   const ctx2 = canvas.getContext('2d');
   // Keep the blob cluster inside the shader's circular mask (radius 0.5)
   // so the puffy silhouette survives the soft-edge cut.
   const blobs = [
-    { x: 0.5, y: 0.5, r: 0.40 }, { x: 0.32, y: 0.56, r: 0.26 }, { x: 0.68, y: 0.56, r: 0.26 },
-    { x: 0.40, y: 0.36, r: 0.24 }, { x: 0.60, y: 0.36, r: 0.24 }, { x: 0.5, y: 0.44, r: 0.34 },
+    { x: 0.50, y: 0.50, r: 0.24 }, { x: 0.34, y: 0.58, r: 0.16 }, { x: 0.66, y: 0.58, r: 0.16 },
+    { x: 0.42, y: 0.44, r: 0.15 }, { x: 0.60, y: 0.44, r: 0.14 }, { x: 0.50, y: 0.52, r: 0.22 },
+    { x: 0.27, y: 0.62, r: 0.10 }, { x: 0.73, y: 0.62, r: 0.10 },
   ];
   for (const b of blobs) {
     const bx = b.x * W, by = b.y * H, br = b.r * H;
@@ -73,7 +82,7 @@ function getCloudTexture() {
 
 const cloudEmitterId = 'weather-clouds';   // base prefix for all cloud covers
 const rainEmitterId = 'weather-rain';
-const CLOUD_ALTITUDES = [400, 700, 1000, 1300, 1600];  // spacing 300
+const CLOUD_ALTITUDES = [180, 260, 340];  // all well inside the 780-radius sky dome
 
 let currentTier = 0;
 let currentSlot = -1;
@@ -88,17 +97,19 @@ function cloudOrigin(altitude) {
   // Singular cover: clouds spawn at one side of the map (wind direction +x)
   // and drift the whole map before despawning. Absolute world coords, so the
   // cover spans the whole map rather than the player.
-  return { x: -MAP_SIZE / 2 - 20, y: altitude, z: 0 };
+  return { x: -CLOUD_EXTENT, y: altitude, z: 0 };
 }
 
 function makeCloudSpec(tier, altitude, index) {
   const spec = TIER_SPEC[tier];
   const speed = CLOUD_BASE_SPEED + index * CLOUD_SPEED_STEP;
-  const lifetime = [(MAP_SIZE * 10) / speed - 15, (MAP_SIZE * 10) / speed + 20]; // 10x crossing time at that speed
+  const crossing = (CLOUD_EXTENT * 2) / speed;               // seconds to drift across the whole cover
+  const lifetime = [crossing * 0.95, crossing * 1.05];
   return {
     id: `${cloudEmitterId}-${altitude}`,
     position: cloudOrigin(altitude),
-    rate: spec.cloudRate,
+    // steady-state number of live clouds in this layer = rate * lifetime = cloudCount
+    rate: spec.cloudCount / crossing,
     lifetime: lifetime,
     size: spec.cloudSize,
     alpha: spec.cloudAlpha,
@@ -107,13 +118,14 @@ function makeCloudSpec(tier, altitude, index) {
     gravity: 0,
     drag: 0,
     spreadX: 30,              // slight x scatter at spawn (left edge)
-    spreadY: 14,              // vertical thickness of the cover
-    spreadZ: MAP_SIZE * 10,       // spans 10x the map width on both sides
+    spreadY: 25,              // vertical thickness of the cover
+    spreadZ: CLOUD_EXTENT,    // cover spans the full width on both sides
     speed: speed,
-    direction: new THREE.Vector3(1, 0.02, 0),
+    direction: new THREE.Vector3(1, 0.0, 0),
     uniformVelocity: true, // singular cover: all clouds drift in unison
-    fadeIn: 5.0,   // smooth fade in over the first seconds
-    sizeGrowth: 0.30,
+    fadeIn: 20.0,          // smooth fade in at the spawn edge
+    fadeOutFrac: 0.12,     // only fade out over the last 12% of life (as they leave the cover)
+    sizeGrowth: 0.10,
     texture: getCloudTexture(),
     blending: THREE.NormalBlending,
     maxParticles: CLOUD_MAX_PARTICLES,
@@ -172,21 +184,21 @@ function applyTier(tier) {
   removeCloudEmitters();
   removeEmitter(rainEmitterId);
   if (tier === 0) return;
-  const tierRate = TIER_SPEC[tier].cloudRate;
+  const cloudCount = Math.min(CLOUD_MAX_PARTICLES, TIER_SPEC[tier].cloudCount);
   for (const [i, altitude] of CLOUD_ALTITUDES.entries()) {
     const cloud = addEmitter(makeCloudSpec(tier, altitude, i));
     if (cloud) {
-      const prepopulateCount = Math.min(
-        CLOUD_MAX_PARTICLES,
-        Math.round(tierRate * 2400) // fill the whole cover, not just the spawn edge
-      );
-      cloud.prepopulate(prepopulateCount, {
-        x0: -MAP_SIZE * 5,
-        x1: MAP_SIZE * 5,
+      // fill the whole cover immediately (not just the spawn edge); ageByX
+      // gives each cloud the age it would have if it had drifted from the
+      // spawn edge, so the cover is already in steady state.
+      cloud.prepopulate(cloudCount, {
+        x0: -CLOUD_EXTENT,
+        x1: CLOUD_EXTENT,
         y: altitude,
-        ySpread: 14,
-        z0: -MAP_SIZE * 5,
-        z1: MAP_SIZE * 5,
+        ySpread: 25,
+        z0: -CLOUD_EXTENT,
+        z1: CLOUD_EXTENT,
+        ageByX: true,
       });
     }
   }
