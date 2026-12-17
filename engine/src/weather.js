@@ -39,47 +39,92 @@ const TIER_SPEC = {
   4: { cloudCount: 130, cloudSize: [170, 280], cloudAlpha: 0.74, cloudColor: 0x9fb0c4, rainRate: 130, rainGravity: 24, rainLifetime: [2.5, 4.2] },
 };
 
-/* Puffy cloud sprite: soft cluster of blobs drawn once, reused by every cloud particle. */
-let cloudTex = null;
-function getCloudTexture() {
-  if (cloudTex) return cloudTex;
-  // Square on purpose: particles are point sprites (always square), so a
-  // non-square canvas would be stretched into teardrop shapes.
+/* Puffy cloud sprite: lumpy, elongated cluster of blobs drawn once per
+   variant, reused by every cloud particle. Several texture variants keep
+   the cover from repeating the same shape. */
+let cloudTex = null;   // first variant (kept for compatibility)
+let cloudTexVariants = null;
+
+function mulberry32(seed) {
+  let a = seed >>> 0;
+  return () => {
+    a |= 0; a = (a + 0x6D2B79F5) | 0;
+    let t = Math.imul(a ^ (a >>> 15), 1 | a);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+function buildCloudCanvas(seed) {
   const W = 256, H = 256;
   const canvas = document.createElement('canvas');
   canvas.width = W; canvas.height = H;
   const ctx2 = canvas.getContext('2d');
-  // Keep the blob cluster inside the shader's circular mask (radius 0.5)
-  // so the puffy silhouette survives the soft-edge cut.
-  const blobs = [
-    { x: 0.50, y: 0.50, r: 0.24 }, { x: 0.34, y: 0.58, r: 0.16 }, { x: 0.66, y: 0.58, r: 0.16 },
-    { x: 0.42, y: 0.44, r: 0.15 }, { x: 0.60, y: 0.44, r: 0.14 }, { x: 0.50, y: 0.52, r: 0.22 },
-    { x: 0.27, y: 0.62, r: 0.10 }, { x: 0.73, y: 0.62, r: 0.10 },
-  ];
-  for (const b of blobs) {
+  const rnd = mulberry32(seed);
+  // Soft, lumpy silhouette: elongated body with a puffy ridge along the top and a
+  // flatter, slightly ragged base.
+  ctx2.fillStyle = 'rgba(255,255,255,0)';
+  ctx2.fillRect(0, 0, W, H);
+  const bumps = [];
+  // main wide base
+  bumps.push({ x: 0.50, y: 0.60, r: 0.34 });
+  bumps.push({ x: 0.36, y: 0.58, r: 0.24 });
+  bumps.push({ x: 0.64, y: 0.58, r: 0.24 });
+  // puffy crown bumps
+  const n = 7 + Math.floor(rnd() * 3);
+  for (let i = 0; i < n; i++) {
+    const x = 0.18 + rnd() * 0.64;
+    const y = 0.38 + rnd() * 0.12;
+    const r = 0.12 + rnd() * 0.13;
+    bumps.push({ x, y, r });
+  }
+  // ragged side lobes
+  for (let i = 0; i < 4; i++) {
+    const x = 0.10 + rnd() * 0.80;
+    const y = 0.62 + rnd() * 0.10;
+    const r = 0.08 + rnd() * 0.10;
+    bumps.push({ x, y, r });
+  }
+  for (const b of bumps) {
     const bx = b.x * W, by = b.y * H, br = b.r * H;
     const g = ctx2.createRadialGradient(bx, by, br * 0.05, bx, by, br);
-    g.addColorStop(0, 'rgba(255,255,255,0.95)');
-    g.addColorStop(0.6, 'rgba(255,255,255,0.55)');
+    g.addColorStop(0, 'rgba(255,255,255,0.92)');
+    g.addColorStop(0.55, 'rgba(255,255,255,0.55)');
     g.addColorStop(1, 'rgba(255,255,255,0)');
     ctx2.fillStyle = g;
     ctx2.beginPath(); ctx2.arc(bx, by, br, 0, Math.PI * 2); ctx2.fill();
   }
-  // soft rim shading (slightly grayer bottom)
-  const rim = ctx2.createLinearGradient(0, 0, 0, H);
-  rim.addColorStop(0, 'rgba(255,255,255,0)');
-  rim.addColorStop(0.7, 'rgba(210,220,235,0.10)');
-  rim.addColorStop(1, 'rgba(160,175,200,0.28)');
-  ctx2.fillStyle = rim;
+  // flat-ish gray shading: slightly darker lower half, sunlit upper half.
+  // Confined to the blob silhouette (only paint where alpha already exists),
+  // so the square canvas stays transparent everywhere.
+  ctx2.globalCompositeOperation = 'source-atop';
+  const shade = ctx2.createLinearGradient(0, H * 0.25, 0, H * 0.85);
+  shade.addColorStop(0, 'rgba(255,255,255,0.18)');
+  shade.addColorStop(0.55, 'rgba(225,232,245,0.05)');
+  shade.addColorStop(1, 'rgba(150,165,190,0.34)');
+  ctx2.fillStyle = shade;
   ctx2.fillRect(0, 0, W, H);
-  cloudTex = new THREE.CanvasTexture(canvas);
-  cloudTex.colorSpace = THREE.SRGBColorSpace;
-  // NPOT canvas: disable mipmaps (NPOT mipmapping fails upload)
-  cloudTex.generateMipmaps = false;
-  cloudTex.minFilter = THREE.LinearFilter;
-  return cloudTex;
+  ctx2.globalCompositeOperation = 'source-over';
+  return canvas;
 }
 
+function getCloudTextures() {
+  if (cloudTexVariants) return cloudTexVariants;
+  cloudTexVariants = [];
+  for (let k = 0; k < 5; k++) {
+    const tex = new THREE.CanvasTexture(buildCloudCanvas(1000 + k * 97));
+    tex.colorSpace = THREE.SRGBColorSpace;
+    tex.generateMipmaps = false;
+    tex.minFilter = THREE.LinearFilter;
+    cloudTexVariants.push(tex);
+  }
+  cloudTex = cloudTexVariants[0];
+  return cloudTexVariants;
+}
+
+function getCloudTexture() {
+  return getCloudTextures()[0];
+}
 const cloudEmitterId = 'weather-clouds';   // base prefix for all cloud covers
 const rainEmitterId = 'weather-rain';
 const CLOUD_ALTITUDES = [180, 260, 340];  // all well inside the 780-radius sky dome
@@ -126,7 +171,8 @@ function makeCloudSpec(tier, altitude, index) {
     fadeIn: 20.0,          // smooth fade in at the spawn edge
     fadeOutFrac: 0.12,     // only fade out over the last 12% of life (as they leave the cover)
     sizeGrowth: 0.10,
-    texture: getCloudTexture(),
+    texture: getCloudTextures()[index % 5],
+    alphaOnly: true,
     blending: THREE.NormalBlending,
     maxParticles: CLOUD_MAX_PARTICLES,
     depthWrite: false,

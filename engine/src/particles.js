@@ -71,12 +71,21 @@ const FRAG = /* glsl */`
     gl_FragColor = vec4(vColor, vAlpha * tex.a * (1.0 - smoothstep(0.35, 0.5, d)));
   }
 `;
+const FRAG_ALPHA_ONLY = /* glsl */`
+  uniform sampler2D uTex;
+  varying vec3 vColor;
+  varying float vAlpha;
+  void main() {
+    vec4 tex = texture2D(uTex, gl_PointCoord);
+    gl_FragColor = vec4(vColor, vAlpha * tex.a);
+  }
+`;
 const DEFAULT_MAX = 512;
 
 function makeMaterial(spec) {
   return new THREE.ShaderMaterial({
     vertexShader: VERT,
-    fragmentShader: FRAG,
+    fragmentShader: spec.alphaOnly ? FRAG_ALPHA_ONLY : FRAG,
     uniforms: {
       uScale: { value: 1.0 },
       uMaxPoint: { value: 64.0 },
