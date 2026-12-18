@@ -272,110 +272,74 @@ function removeCloudEmitters() {
 
 
 /* -------------------------------------------------------------------
-   Lightning storm — tier 5. A jagged bolt descends from the cloud layer
-   to the ground with branches, a bright flash, an impact glow, and a
-   lingering ground ripple. Fully procedural: a handful of canvas-texture
-   bolts reused across strikes, with an additive glow sprite and a
-   brief point light at the impact.
+   Lightning storm — tier 5. A jagged procedural bolt descends from the
+   cloud layer to the ground (fully procedural shader), with a bright
+   flash, impact sparks/haze/ripple fired through the particle system,
+   and a brief point light at the impact. The bolt is billboarded toward
+   the camera.
    ------------------------------------------------------------------- */
+import { makeBoltMaterial } from './shaders/lightning_shader.js';
+
 const LIGHTNING_ALTITUDE = 200;
-const LIGHTNING_WIDTH = 3.2;   // bolt base width
-const LIGHTNING_HEIGHT = 210;  // bolt pixel plane height (world units)
+const LIGHTNING_WIDTH = 3.4;   // bolt plane width (world units)
+const LIGHTNING_HEIGHT = 210;  // bolt span: ground -> cloud layer (world units)
 
-let boltTexVariants = null;
-
-function getBoltTexture(variant) {
-  if (!boltTexVariants) {
-    boltTexVariants = [];
-    for (let k = 0; k < 4; k++) boltTexVariants.push(buildBoltCanvas(7000 + k * 137));
-    // keep a THREE.CanvasTexture set
-    boltTexVariants = boltTexVariants.map(c => {
-      const t = new THREE.CanvasTexture(c);
-      t.colorSpace = THREE.SRGBColorSpace;
-      t.generateMipmaps = false;
-      t.minFilter = THREE.LinearFilter;
-      return t;
-    });
-  }
-  return boltTexVariants[variant % boltTexVariants.length];
-}
-
-function buildBoltCanvas(seed) {
-  const W = 96, H = 512;
-  const canvas = document.createElement('canvas');
-  canvas.width = W; canvas.height = H;
-  const g = canvas.getContext('2d');
-  const rnd = mulberry32(seed);
-  // jagged main path: mostly vertical, jittered sideways
-  const steps = 26;
-  const pts = [];
-  let x = W * 0.5;
-  for (let i = 0; i <= steps; i++) {
-    pts.push({ x, y: (i / steps) * H });
-    x += (rnd() - 0.5) * W * 0.5;
-    x = Math.max(W * 0.12, Math.min(W * 0.88, x));
-  }
-  // branches: 2-3 short jagged forks from mid-path points
-  const branches = [];
-  const nBranches = 2 + Math.floor(rnd() * 2);
-  for (let b = 0; b < nBranches; b++) {
-    const idx = Math.floor(steps * (0.25 + rnd() * 0.55));
-    const base = pts[idx];
-    const dir = rnd() < 0.5 ? -1 : 1;
-    const len = (0.08 + rnd() * 0.16) * H;
-    const branch = [base];
-    let bx = base.x, by = base.y;
-    for (let t = 1; t <= 5; t++) {
-      bx += dir * (rnd() * W * 0.18);
-      by += (len / 5);
-      branch.push({ x: Math.max(W * 0.05, Math.min(W * 0.95, bx)), y: Math.min(H, by) });
-    }
-    branches.push(branch);
-  }
-  // outer glow stroke
-  g.lineCap = 'round';
-  g.lineJoin = 'round';
-  for (const pass of [
-    { lw: 40, col: 'rgba(190,215,255,0.12)' },
-    { lw: 18, col: 'rgba(215,232,255,0.38)' },
-    { lw: 8,  col: 'rgba(255,255,255,0.88)' },
-  ]) {
-    g.strokeStyle = pass.col;
-    g.lineWidth = pass.lw;
-    g.beginPath();
-    g.moveTo(pts[0].x, pts[0].y);
-    for (let i = 1; i < pts.length; i++) g.lineTo(pts[i].x, pts[i].y);
-    g.stroke();
-    for (const br of branches) {
-      g.beginPath();
-      g.moveTo(br[0].x, br[0].y);
-      for (let i = 1; i < br.length; i++) g.lineTo(br[i].x, br[i].y);
-      g.stroke();
-    }
-  }
-  // bright core with a hint of warm yellow at the path center
-  g.strokeStyle = 'rgba(255,255,255,1.0)';
-  g.lineWidth = 5.6;
-  g.shadowColor = 'rgba(170,200,255,0.9)';
-  g.shadowBlur = 14;
-  g.beginPath();
-  g.moveTo(pts[0].x, pts[0].y);
-  for (let i = 1; i < pts.length; i++) g.lineTo(pts[i].x, pts[i].y);
-  g.stroke();
-  // faint warm cast along the bolt
-  g.shadowBlur = 26;
-  g.strokeStyle = 'rgba(255,236,180,0.55)';
-  g.lineWidth = 9;
-  g.beginPath();
-  g.moveTo(pts[0].x, pts[0].y);
-  for (let i = 1; i < pts.length; i++) g.lineTo(pts[i].x, pts[i].y);
-  g.stroke();
-  return canvas;
-}
+const boltSparksId = 'weather-bolt-sparks';
+const boltHazeId = 'weather-bolt-haze';
 
 let activeBolts = [];
 let nextBoltAt = 0.8;
 
+function makeSparkSpec(anchor) {
+  return {
+    id: boltSparksId,
+    position: { x: anchor.x, y: GROUND_Y + 0.05, z: anchor.z },
+    rate: 300,                    // sparks/sec, one-shot burst
+    duration: 0.4,
+    lifetime: [0.3, 0.6],
+    size: [0.07, 0.20],
+    alpha: 1.0,
+    colorStart: 0xe8f2ff,
+    colorEnd: 0x6fa8ff,
+    gravity: 42,
+    drag: 0.05,
+    spread: 1.0,
+    speed: 5.2,
+    direction: new THREE.Vector3(0, 1, 0),
+    spreadX: 0.55, spreadY: 0.4, spreadZ: 0.55,
+    texture: getPetalTexture(),
+    fadeIn: 0.04,
+    blending: THREE.AdditiveBlending,
+    maxParticles: 380,
+    depthWrite: false,
+    renderOrder: 13.2,
+  };
+}
+
+function makeHazeSpec(anchor) {
+  return {
+    id: boltHazeId,
+    position: { x: anchor.x, y: GROUND_Y + 0.3, z: anchor.z },
+    rate: 22,
+    duration: 1.2,
+    lifetime: [0.9, 1.5],
+    size: [1.4, 2.6],
+    alpha: 0.30,
+    colorStart: 0xcfe4ff,
+    colorEnd: 0x7fa8d8,
+    gravity: 2.0,
+    drag: 1.15,
+    spread: 2.5,
+    speed: 1.2,
+    direction: new THREE.Vector3(0, 1, 0),
+    texture: getSpriteTexture(),
+    fadeIn: 0.35,
+    blending: THREE.AdditiveBlending,
+    maxParticles: 90,
+    depthWrite: false,
+    renderOrder: 13.15,
+  };
+}
 
 function spawnBolt() {
   const pos = state.pos;
@@ -384,72 +348,47 @@ function spawnBolt() {
   const ax = pos.x + Math.cos(ang) * spread;
   const az = pos.z + Math.sin(ang) * spread;
   const anchorDist = Math.hypot(ax - pos.x, az - pos.z);
-  const variant = Math.floor(Math.random() * 4);
-  const tex = getBoltTexture(variant);
-  const geo = new THREE.PlaneGeometry(LIGHTNING_WIDTH * 3.4, LIGHTNING_HEIGHT);
-  const mat = new THREE.MeshBasicMaterial({
-    map: tex, transparent: true, opacity: 0, blending: THREE.AdditiveBlending,
-    depthWrite: false, side: THREE.DoubleSide, fog: false,
-  });
+  const seed = Math.random() * 1000;
+  const parentShared = ctx.sky?.lighting?.shared;
+  const geo = new THREE.PlaneGeometry(LIGHTNING_WIDTH, LIGHTNING_HEIGHT);
+  const mat = makeBoltMaterial(parentShared, { seed, coreWidth: 0.075 + Math.random() * 0.02 });
   const bolt = new THREE.Mesh(geo, mat);
   bolt.renderOrder = 13;
   bolt.frustumCulled = false;
-  // vertical span: ground -> cloud layer (center at LIGHTNING_HEIGHT / 2)
   bolt.position.set(ax, LIGHTNING_HEIGHT / 2, az);
   bolt.rotation.y = Math.atan2(ctx.camera.position.x - ax, ctx.camera.position.z - az);
   ctx.scene.add(bolt);
 
-  // bright flash sprite at the cloud end of the bolt
-  const glowMat = new THREE.SpriteMaterial({
-    map: getSpriteTexture(), transparent: true, opacity: 0,
-    blending: THREE.AdditiveBlending, depthWrite: false, fog: false, color: 0xbfd7ff,
-  });
-  const glow = new THREE.Sprite(glowMat);
-  glow.scale.set(90, 90, 1);
-  glow.renderOrder = 12.9;
-  glow.frustumCulled = false;
-  glow.position.set(ax, LIGHTNING_ALTITUDE + 10, az);
-  ctx.scene.add(glow);
+  // brief point light at the impact (bright flash on the surrounding ground)
+  const light = new THREE.PointLight(0xd8e6ff, 0, 150, 2);
+  light.position.set(ax, GROUND_Y + 1.5, az);
+  ctx.scene.add(light);
 
-  // impact: flat glow sprite at the ground + a ripple ring
-  const impactMat = new THREE.SpriteMaterial({
-    map: getSpriteTexture(), transparent: true, opacity: 0,
-    blending: THREE.AdditiveBlending, depthWrite: false, fog: false, color: 0xeaf0ff,
-  });
-  const impact = new THREE.Sprite(impactMat);
-  impact.scale.set(13, 13, 1);
-  impact.renderOrder = 12.9;
-  impact.frustumCulled = false;
-  impact.position.set(ax, GROUND_Y + 0.4, az);
-  ctx.scene.add(impact);
-
-  const rippleGeo = new THREE.PlaneGeometry(1, 1);
+  // flat expanding ripple ring at the impact point
   const rippleMat = new THREE.MeshBasicMaterial({
     map: getRippleTexture(), transparent: true, opacity: 0,
     blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide, fog: false, color: 0xdfefff,
   });
-  const ripple = new THREE.Mesh(rippleGeo, rippleMat);
+  const ripple = new THREE.Mesh(new THREE.PlaneGeometry(1, 1), rippleMat);
   ripple.rotation.x = -Math.PI / 2;
   ripple.position.set(ax, GROUND_Y + 0.06, az);
-  ripple.renderOrder = 12.8;
+  ripple.renderOrder = 13.05;
   ripple.frustumCulled = false;
-  ripple.scale.set(4, 4, 1);
+  ripple.scale.set(3, 3, 1);
   ctx.scene.add(ripple);
 
-  // a brief point light at the impact (adds a flash to the surrounding ground)
-  const light = new THREE.PointLight(0xcddbff, 0, 140, 2);
-  light.position.set(ax, GROUND_Y + 1.5, az);
-  ctx.scene.add(light);
+  // spark + haze particle bursts
+  const sparks = addEmitter(makeSparkSpec({ x: ax, z: az }));
+  const haze = addEmitter(makeHazeSpec({ x: ax, z: az }));
 
-  // feed the shared shader-lighting system a strike
+  // feed the shared shader-lighting system a strike (drives clouds + dome)
   try { ctx.sky?.lighting?.lightningStrike(ax, az, 1.0); } catch (e) {}
 
   activeBolts.push({
-    bolt, glow, impact, ripple, light,
-    life: 0,
-    duration: 0.55,           // bolt fade window
-    impactLife: 0,
-    impactDuration: 1.3,      // ground flash/ripple fade window
+    bolt, light, ripple,
+    life: 0, impactLife: 0,
+    duration: 0.55,            // bolt fade window
+    impactDuration: 1.3,        // ripple fade window
     anchor: { x: ax, z: az },
     anchorDist,
   });
@@ -475,30 +414,22 @@ function updateLightning(dt) {
     if (cam) {
       b.bolt.rotation.y = Math.atan2(cam.position.x - b.anchor.x, cam.position.z - b.anchor.z);
     }
-    // flicker: very bright right at the start with random flares, then a fast decay
     const t = b.life / b.duration;
+    // flicker: bright right at the start, then a fast decay
     const flash = t < 0.18
       ? (Math.random() < 0.18 ? 0.35 : 1.0)
       : Math.max(0, 0.72 * (1 - (t - 0.18) / 0.82));
-    b.bolt.material.opacity = flash;
-    b.glow.material.opacity = flash * 0.9;
-    b.glow.scale.setScalar(70 + flash * 40);
-    b.glow.position.set(b.anchor.x, LIGHTNING_ALTITUDE + 10, b.anchor.z);
-    // impact: quick glow then slow fade
-    const it = b.impactLife / b.impactDuration;
-    const impactOp = Math.max(0, 0.85 * (1 - it)) + (b.impactLife < 0.06 ? 0.35 : 0);
-    b.impact.material.opacity = impactOp;
-    b.impact.scale.setScalar(6 + it * 9);
-    const rippleT = Math.min(1, b.impactLife / 0.5);
-    b.ripple.material.opacity = Math.max(0, 0.6 * (1 - rippleT));
-    b.ripple.scale.setScalar(4 + rippleT * 22);
-    b.light.intensity = Math.max(0, 130 * (1 - it));
+    b.bolt.material.uniforms.uBoltIntensity.value = flash;
+    b.bolt.material.uniforms.uTime.value = (b.bolt.material.uniforms.uTime.value ?? 0) + dt;
+    b.light.intensity = Math.max(0, 140 * (1 - Math.min(1, b.life / b.duration)));
+    // ripple ring: expand while fading
+    const rt = Math.min(1, b.impactLife / 0.5);
+    b.ripple.material.opacity = Math.max(0, 0.62 * (1 - rt));
+    b.ripple.scale.set(3 + rt * 22, 3 + rt * 22, 1);
     if (b.life >= b.duration && b.impactLife >= b.impactDuration) {
-      ctx.scene.remove(b.bolt, b.glow, b.impact, b.ripple, b.light);
+      ctx.scene.remove(b.bolt, b.light, b.ripple);
       b.bolt.geometry.dispose();
-      b.bolt.material.dispose(); // texture is reused across bolts; do not dispose it
-      b.glow.material.dispose();
-      b.impact.material.dispose();
+      b.bolt.material.dispose();
       b.ripple.geometry.dispose();
       b.ripple.material.dispose();
       activeBolts.splice(i, 1);
@@ -508,18 +439,17 @@ function updateLightning(dt) {
 
 function clearLightning() {
   for (const b of activeBolts) {
-    ctx.scene.remove(b.bolt, b.glow, b.impact, b.ripple, b.light);
+    ctx.scene.remove(b.bolt, b.light, b.ripple);
     b.bolt.geometry.dispose();
     b.bolt.material.dispose();
-    b.glow.material.dispose();
-    b.impact.material.dispose();
     b.ripple.geometry.dispose();
     b.ripple.material.dispose();
   }
   activeBolts = [];
+  removeEmitter(boltSparksId);
+  removeEmitter(boltHazeId);
   nextBoltAt = 0;
 }
-
 
 
 function applyTier(tier, keepExisting = false) {

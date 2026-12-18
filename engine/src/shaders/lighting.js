@@ -44,9 +44,9 @@ export class Lighting {
     // decay lightning flash
     if (this.strikeFlashTime > 0) {
       this.strikeFlashTime -= dt;
-      const t = Math.max(0, this.strikeFlashTime) / 0.35;
+      const t = Math.max(0, this.strikeFlashTime) / 0.75;
       this.flash = Math.max(0, t);
-      this.strikeStrength = Math.max(0, t);
+      this.strikeStrength = Math.pow(Math.max(0, t), 0.6);
     } else {
       this.flash = 0;
       this.strikeStrength = 0;
@@ -61,7 +61,7 @@ export class Lighting {
     this.strikePos.set(x, 0, z);
     this.flash = 1.0;
     this.strikeStrength = 1.0;
-    this.strikeFlashTime = 0.35;
+    this.strikeFlashTime = 0.75;
     this.shared.uFlash.value = 1.0;
     this.shared.uStrikeStrength.value = 1.0;
     this.shared.uStrikePos.value.copy(this.strikePos);

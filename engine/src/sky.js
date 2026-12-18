@@ -65,11 +65,11 @@ export class Sky {
     // Moon glow: custom shader billboard (blue-tinted)
     {
       const mGeo = new THREE.PlaneGeometry(1, 1);
-      const gMat = makeGlowMaterial(this.shared, { coreSize: 0.86, haloIntensity: 0.75 });
+      const gMat = makeGlowMaterial(this.shared, { coreSize: 0.72, haloIntensity: 0.9 });
       this.moonGlow = new THREE.Mesh(mGeo, gMat);
       this.moonGlow.renderOrder = 10;
       this.moonGlow.frustumCulled = false;
-      this.moonGlow.scale.set(210, 210, 1);
+      this.moonGlow.scale.set(280, 280, 1);
       scene.add(this.moonGlow);
     }
 
@@ -551,17 +551,17 @@ export class Sky {
     }
     const moonScale = 140 + phase * 55;
     this.moonMesh.scale.set(moonScale, moonScale, 1);
-    const moonGlowScale = moonScale * 0.78;
+    const moonGlowScale = moonScale * 1.45;
     this.moonGlow.scale.set(moonGlowScale, moonGlowScale, 1);
     this.moonMesh.material.uniforms.uOpacity.value = moonVisibility;
     this.moonMesh.material.uniforms.uPhase.value = phase;
     this.moonMesh.material.uniforms.uCoreColor.value.copy(new THREE.Color(0xf2f7ff));
     this.moonMesh.material.uniforms.uHaloColor.value.copy(new THREE.Color(0x9fb8e0));
-    this.moonGlow.material.uniforms.uOpacity.value = moonVisibility * (0.25 + phase * 0.55);
-    this.moonGlow.material.uniforms.uCoreSize.value = 0.86;
-    this.moonGlow.material.uniforms.uHaloIntensity.value = 0.75;
-    this.moonGlow.material.uniforms.uCoreColor.value.copy(new THREE.Color(0x9fb8e0));
-    this.moonGlow.material.uniforms.uHaloColor.value.copy(new THREE.Color(0xb9cee4));
+    this.moonGlow.material.uniforms.uOpacity.value = moonVisibility * (0.45 + phase * 0.45);
+    this.moonGlow.material.uniforms.uCoreSize.value = 0.72;
+    this.moonGlow.material.uniforms.uHaloIntensity.value = 0.9;
+    this.moonGlow.material.uniforms.uCoreColor.value.copy(new THREE.Color(0xa9c2e8));
+    this.moonGlow.material.uniforms.uHaloColor.value.copy(new THREE.Color(0x7fa8d8));
 
     // Sun disc & glow
     this.sunMesh.position.copy(sunDir).multiplyScalar(735);

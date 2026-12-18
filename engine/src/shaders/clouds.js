@@ -91,6 +91,8 @@ function makeCloudMaterial(shared, { tint = 0xdde6f0, opacity = 0.4 } = {}) {
       uniform float uMoonIntensity;
       uniform float uOpacity;
       uniform float uFlash;
+      uniform vec3 uStrikePos;
+      uniform float uStrikeStrength;
       uniform float uDetail;
       uniform float uTime;
       void main() {
@@ -114,9 +116,16 @@ function makeCloudMaterial(shared, { tint = 0xdde6f0, opacity = 0.4 } = {}) {
         // fresnel-style haze: fade out toward the silhouette edge
         float facing = abs(normalize(vViewNormal).z);
         float haze = pow(facing, 1.8);               // 1 facing, fades to edges
-        // lightning: warm flash through puffs
-        col += uSunColor * uFlash * 0.35;
+        // lightning: warm flash through puffs — flat ambient bounce
+        col += uSunColor * uFlash * 0.30;
+        // strike-point distance falloff: bright/warm glow peaking near the
+        // strike, fading with distance
+        float dStrike = length(vWorldPos - uStrikePos);
+        float fall = exp(-dStrike * dStrike / 6500.0) * uStrikeStrength;
+        col += uSunColor * fall * (0.55 + 0.45 * sun) * 1.35;
+        col *= (1.0 + fall * 0.30);
         float alpha = uOpacity * (0.35 + 0.65 * top) * (1.0 - edge * 0.88) * haze;
+        alpha += fall * 0.55 * (0.4 + 0.6 * top) * haze;
         // soften the center too so interior stays feathery
         alpha += 0.06 * uOpacity * (1.0 - edge);
         gl_FragColor = vec4(col, alpha);
