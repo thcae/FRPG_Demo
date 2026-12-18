@@ -17,7 +17,7 @@
      updateParticles(dt)        — called from main.js each frame
    =============================================================== */
 import * as THREE from 'three';
-import { ctx } from './state.js';
+import { ctx, GROUND_Y } from './state.js';
 
 /* ---- shared circular sprite texture (soft dot), reused across emitters ---- */
 let spriteTex = null;
@@ -199,7 +199,7 @@ class Emitter {
     geo.setAttribute('aAlpha', new THREE.BufferAttribute(this.alphas, 1));
     geo.setDrawRange(0, this.maxParticles);
     this.geometry = geo;
-    this.material = makeMaterial(spec);
+    this.material = spec.material ?? makeMaterial(spec);
     this.points = new THREE.Points(this.geometry, this.material);
     this.points.frustumCulled = false;
     if (spec.renderOrder !== undefined) this.points.renderOrder = spec.renderOrder;
@@ -209,10 +209,12 @@ class Emitter {
       this.splashPoints = this.splash.points;
       this.splashRippleGroup = this.splash.rippleGroup;
     }
+    this.originSampler = typeof spec.originSampler === 'function' ? spec.originSampler : null;
     this.origin = spec.follow ? { ref: spec.follow } : { ref: null, x: spec.position?.x ?? 0, y: spec.position?.y ?? 0, z: spec.position?.z ?? 0 };
   }
 
   originPos() {
+    if (this.originSampler) return this.originSampler();
     if (this.origin.ref) {
       const o = this.origin.ref;
       const pos = o.position ?? o.object?.position;
@@ -263,7 +265,7 @@ class Emitter {
     const i = this.cursor;
     this.cursor = (this.cursor + 1) % this.maxParticles;
     const wasAlive = this.life[i] > 0;
-    const origin = this.originPos();
+    const origin = this.originPos() ?? { x: 0, y: 180, z: 0 };
     const spread = spec.spread ?? 0;
     const sx = spec.spreadX ?? spread;
     const sy = spec.spreadY ?? spread;
@@ -328,7 +330,7 @@ class Emitter {
       if (this.life[i] <= 0) {
         this.aliveCount = Math.max(0, this.aliveCount - 1);
         this.alphas[i] = 0;
-        if (this.splash) {
+        if (this.splash && this.positions[i * 3 + 1] <= GROUND_Y + 0.5) {
           const i3 = i * 3;
           this.splash.spawnAt(this.positions[i3], this.positions[i3 + 1], this.positions[i3 + 2]);
         }
@@ -347,6 +349,15 @@ class Emitter {
       this.positions[i3] += this.velocities[i3] * dt;
       this.positions[i3 + 1] += this.velocities[i3 + 1] * dt;
       this.positions[i3 + 2] += this.velocities[i3 + 2] * dt;
+      // kill drops that reach the ground immediately (so they never despawn midair)
+      if (this.positions[i3 + 1] <= GROUND_Y) {
+        this.positions[i3 + 1] = GROUND_Y;
+        this.life[i] = 0;
+        this.aliveCount = Math.max(0, this.aliveCount - 1);
+        this.alphas[i] = 0;
+        if (this.splash) this.splash.spawnAt(this.positions[i3], GROUND_Y, this.positions[i3 + 2]);
+        continue;
+      }
       const scale = 1.0 + sizeGrowth * t;
       this.size[i] = this.baseSize[i] * scale;
       // fade-out: linear over the whole life by default, or only over the last
