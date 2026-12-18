@@ -4,6 +4,7 @@
 import * as THREE from 'three';
 import { controls, hasAny } from './controls.js';
 import { resolveCollisions } from './collisions.js';
+import { cancelMining } from './mining.js';
 import { ctx, state, MAP_SIZE, GRAVITY, WALK_SPEED, RUN_SPEED, JUMP_VELOCITY, PLAYER_HEIGHT,
   STAMINA_MAX, STAMINA_REGEN, STAMINA_SPRINT_RATE, DODGE_COST, DODGE_DISTANCE, DODGE_DURATION, DODGE_MIN_SPRINT_TIME,
   addEffect, tickEffects, MANA_REGEN_RATE, refreshManaMax } from './state.js';

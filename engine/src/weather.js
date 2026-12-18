@@ -18,6 +18,7 @@
    ================================================================= */
 import * as THREE from 'three';
 import { ctx, state, MAP_SIZE } from './state.js';
+import { makeCloudLayer, updateCloudLayer, setCloudLayerProps, mulberry32 } from './shaders/clouds.js';
 import { addEmitter, removeEmitter, getPetalTexture, getRippleTexture, getSpriteTexture } from './particles.js';
 import { GROUND_Y } from './state.js';
 
@@ -46,93 +47,6 @@ const TIER_SPEC = {
   4: { cloudCount: 130, cloudSize: [170, 280], cloudAlpha: 0.74, cloudColor: 0x9fb0c4, rainRate: 1300, rainGravity: 24, rainLifetime: [2.5, 4.2] },
   5: { cloudCount: 160, cloudSize: [185, 300], cloudAlpha: 0.80, cloudColor: 0x5d6f86, rainRate: 1700, rainGravity: 26, rainLifetime: [2.6, 4.4] },
 };
-
-/* Puffy cloud sprite: lumpy, elongated cluster of blobs drawn once per
-   variant, reused by every cloud particle. Several texture variants keep
-   the cover from repeating the same shape. */
-let cloudTex = null;   // first variant (kept for compatibility)
-let cloudTexVariants = null;
-
-function mulberry32(seed) {
-  let a = seed >>> 0;
-  return () => {
-    a |= 0; a = (a + 0x6D2B79F5) | 0;
-    let t = Math.imul(a ^ (a >>> 15), 1 | a);
-    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
-    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
-  };
-}
-
-function buildCloudCanvas(seed) {
-  const W = 256, H = 256;
-  const canvas = document.createElement('canvas');
-  canvas.width = W; canvas.height = H;
-  const ctx2 = canvas.getContext('2d');
-  const rnd = mulberry32(seed);
-  // Soft, lumpy silhouette: elongated body with a puffy ridge along the top and a
-  // flatter, slightly ragged base.
-  ctx2.fillStyle = 'rgba(255,255,255,0)';
-  ctx2.fillRect(0, 0, W, H);
-  const bumps = [];
-  // main wide base
-  bumps.push({ x: 0.50, y: 0.60, r: 0.34 });
-  bumps.push({ x: 0.36, y: 0.58, r: 0.24 });
-  bumps.push({ x: 0.64, y: 0.58, r: 0.24 });
-  // puffy crown bumps
-  const n = 7 + Math.floor(rnd() * 3);
-  for (let i = 0; i < n; i++) {
-    const x = 0.18 + rnd() * 0.64;
-    const y = 0.38 + rnd() * 0.12;
-    const r = 0.12 + rnd() * 0.13;
-    bumps.push({ x, y, r });
-  }
-  // ragged side lobes
-  for (let i = 0; i < 4; i++) {
-    const x = 0.10 + rnd() * 0.80;
-    const y = 0.62 + rnd() * 0.10;
-    const r = 0.08 + rnd() * 0.10;
-    bumps.push({ x, y, r });
-  }
-  for (const b of bumps) {
-    const bx = b.x * W, by = b.y * H, br = b.r * H;
-    const g = ctx2.createRadialGradient(bx, by, br * 0.05, bx, by, br);
-    g.addColorStop(0, 'rgba(255,255,255,0.92)');
-    g.addColorStop(0.55, 'rgba(255,255,255,0.55)');
-    g.addColorStop(1, 'rgba(255,255,255,0)');
-    ctx2.fillStyle = g;
-    ctx2.beginPath(); ctx2.arc(bx, by, br, 0, Math.PI * 2); ctx2.fill();
-  }
-  // flat-ish gray shading: slightly darker lower half, sunlit upper half.
-  // Confined to the blob silhouette (only paint where alpha already exists),
-  // so the square canvas stays transparent everywhere.
-  ctx2.globalCompositeOperation = 'source-atop';
-  const shade = ctx2.createLinearGradient(0, H * 0.25, 0, H * 0.85);
-  shade.addColorStop(0, 'rgba(255,255,255,0.18)');
-  shade.addColorStop(0.55, 'rgba(225,232,245,0.05)');
-  shade.addColorStop(1, 'rgba(150,165,190,0.34)');
-  ctx2.fillStyle = shade;
-  ctx2.fillRect(0, 0, W, H);
-  ctx2.globalCompositeOperation = 'source-over';
-  return canvas;
-}
-
-function getCloudTextures() {
-  if (cloudTexVariants) return cloudTexVariants;
-  cloudTexVariants = [];
-  for (let k = 0; k < 5; k++) {
-    const tex = new THREE.CanvasTexture(buildCloudCanvas(1000 + k * 97));
-    tex.colorSpace = THREE.SRGBColorSpace;
-    tex.generateMipmaps = false;
-    tex.minFilter = THREE.LinearFilter;
-    cloudTexVariants.push(tex);
-  }
-  cloudTex = cloudTexVariants[0];
-  return cloudTexVariants;
-}
-
-function getCloudTexture() {
-  return getCloudTextures()[0];
-}
 
 /* Rain streak sprite: a thin vertical fall line with a brighter head, so
    drops read as falling streaks instead of soft dots. */
@@ -170,7 +84,41 @@ function getRainStreakTexture() {
   return streakTex;
 }
 
-const cloudEmitterId = 'weather-clouds';   // base prefix for all cloud covers
+// ---- shader cloud layer (replaces particle cloud emitters) ----
+const CLOUD_TIER_PROPS = {
+  0: { opacity: 0.00, coverage: 0.90, color: 0xffffff, scale: 1.00 },
+  1: { opacity: 0.70, coverage: 0.76, color: 0xf2f7fc, scale: 1.15 },
+  2: { opacity: 0.82, coverage: 0.66, color: 0xdde6f0, scale: 1.40 },
+  3: { opacity: 0.92, coverage: 0.55, color: 0xc6d3e2, scale: 1.65 },
+  4: { opacity: 0.98, coverage: 0.50, color: 0x9fb0c4, scale: 1.95 },
+  5: { opacity: 1.00, coverage: 0.42, color: 0x667790, scale: 2.30 },
+};
+let cloudLayers = null;
+
+function ensureCloudLayers() {
+  if (cloudLayers) return cloudLayers;
+  const shared = ctx.sky?.lighting?.shared;
+  cloudLayers = [];
+  for (const altitude of CLOUD_ALTITUDES) {
+    const layer = makeCloudLayer(shared, { altitude, size: MAP_SIZE * 4.8, count: 12, coverage: 0.66, opacity: 0.0, tint: 0xdde6f0 });   // 4x the area of the cover (2x linear span, more clusters)
+    ctx.scene.add(layer);
+    cloudLayers.push(layer);
+  }
+  return cloudLayers;
+}
+
+function updateCloudLayers(tier) {
+  const layers = ensureCloudLayers();
+  const props = CLOUD_TIER_PROPS[tier] ?? CLOUD_TIER_PROPS[0];
+  for (const layer of layers) {
+    setCloudLayerProps(layer, { opacity: props.opacity, tint: props.color, scale: props.scale * 2 });   // worse tiers get bigger clouds (~2x max)
+  }
+}
+
+function clearCloudLayers() {
+  if (cloudLayers) for (const l of cloudLayers) l.visible = false;
+}
+
 const rainEmitterId = 'weather-rain';
 const mistEmitterId = 'weather-mist';
 const wetEmitterId = 'weather-wet';
@@ -192,48 +140,6 @@ function originForMist(pos) {
 
 function originForWet(pos) {
   return { x: pos.x, y: GROUND_Y + 0.07, z: pos.z };
-}
-
-function cloudOrigin(altitude) {
-  // Singular cover: clouds spawn at one side of the map (wind direction +x)
-  // and drift the whole map before despawning. Absolute world coords, so the
-  // cover spans the whole map rather than the player.
-  return { x: -CLOUD_EXTENT, y: altitude, z: 0 };
-}
-
-function makeCloudSpec(tier, altitude, index) {
-  const spec = TIER_SPEC[tier];
-  const speed = CLOUD_BASE_SPEED + index * CLOUD_SPEED_STEP;
-  const crossing = (CLOUD_EXTENT * 2) / speed;               // seconds to drift across the whole cover
-  const lifetime = [crossing * 0.95, crossing * 1.05];
-  return {
-    id: `${cloudEmitterId}-${altitude}`,
-    position: cloudOrigin(altitude),
-    // steady-state number of live clouds in this layer = rate * lifetime = cloudCount
-    rate: spec.cloudCount / crossing,
-    lifetime: lifetime,
-    size: spec.cloudSize,
-    alpha: spec.cloudAlpha,
-    colorStart: spec.cloudColor,
-    colorEnd: spec.cloudColor,
-    gravity: 0,
-    drag: 0,
-    spreadX: 30,              // slight x scatter at spawn (left edge)
-    spreadY: 25,              // vertical thickness of the cover
-    spreadZ: CLOUD_EXTENT,    // cover spans the full width on both sides
-    speed: speed,
-    direction: new THREE.Vector3(1, 0.0, 0),
-    uniformVelocity: true, // singular cover: all clouds drift in unison
-    fadeIn: 20.0,          // smooth fade in at the spawn edge
-    fadeOutFrac: 0.12,     // only fade out over the last 12% of life (as they leave the cover)
-    sizeGrowth: 0.10,
-    texture: getCloudTextures()[index % 5],
-    alphaOnly: true,
-    blending: THREE.NormalBlending,
-    maxParticles: CLOUD_MAX_PARTICLES,
-    depthWrite: false,
-    renderOrder: 12.5,
-  };
 }
 
 function makeRainSpec(tier) {
@@ -346,25 +252,21 @@ function makeWetSpec(tier) {
 }
 
 function reanchor(emitterId) {
-  // Re-pin the static origin. Clouds pin to one side of the map (wind direction
-  // +x), rain hovers over the player. The particle engine reads this origin once
-  // per spawn.
+  // Re-pin the static origin. Rain/mist/wet hover over the player.
   for (const e of ctx.particles || []) {
-    if (!e.id.startsWith(`${cloudEmitterId}-`) && e.id !== emitterId) continue;
-    const o = e.id.startsWith(`${cloudEmitterId}-`)
-      ? cloudOrigin(parseInt(e.id.split('-').pop(), 10))
-      : e.id === mistEmitterId
-        ? originForMist(state.pos)
-        : e.id === wetEmitterId
-          ? originForWet(state.pos)
-          : originFor(state.pos);
+    if (e.id !== emitterId && !e.id.startsWith(`${emitterId}-`)) continue;
+    const o = e.id === mistEmitterId
+      ? originForMist(state.pos)
+      : e.id === wetEmitterId
+        ? originForWet(state.pos)
+        : originFor(state.pos);
     e.origin = { ref: null, x: o.x, y: o.y, z: o.z };
   }
 }
 
 function removeCloudEmitters() {
   for (const e of [...(ctx.particles || [])]) {
-    if (e.id.startsWith(`${cloudEmitterId}-`)) removeEmitter(e.id);
+    if (e.id.startsWith('weather-clouds-')) removeEmitter(e.id);
   }
 }
 
@@ -539,6 +441,9 @@ function spawnBolt() {
   light.position.set(ax, GROUND_Y + 1.5, az);
   ctx.scene.add(light);
 
+  // feed the shared shader-lighting system a strike
+  try { ctx.sky?.lighting?.lightningStrike(ax, az, 1.0); } catch (e) {}
+
   activeBolts.push({
     bolt, glow, impact, ripple, light,
     life: 0,
@@ -615,44 +520,16 @@ function clearLightning() {
   nextBoltAt = 0;
 }
 
-function cloudPresent(list) {
-  return list.some(e => e.id.startsWith(`${cloudEmitterId}-`));
-}
+
 
 function applyTier(tier, keepExisting = false) {
-  // Weather changed: keep existing clouds. Stop them from emitting new
-  // particles (their rate is pinned to 0), so they drift naturally to the
-  // end of their life and despawn, while new clouds spawn in behind them.
-  if (keepExisting) {
-    for (const e of ctx.particles || []) {
-      if (e.id.startsWith(`${cloudEmitterId}-`)) e.spec.rate = 0;
-    }
-  } else {
-    removeCloudEmitters();
-  }
+  removeCloudEmitters();
   removeEmitter(rainEmitterId);
   removeEmitter(mistEmitterId);
   removeEmitter(wetEmitterId);
+  // shader cloud layer: opacity/coverage by tier (no spawning/prepopulate)
+  updateCloudLayers(tier);
   if (tier === 0) return;
-  const cloudCount = Math.min(CLOUD_MAX_PARTICLES, TIER_SPEC[tier].cloudCount);
-  for (const [i, altitude] of CLOUD_ALTITUDES.entries()) {
-    const cloud = addEmitter(makeCloudSpec(tier, altitude, i));
-    if (cloud && !keepExisting) {
-      // Initial fill only: prepopulate the whole cover right away so the
-      // cover is already in steady state. On a tier change the new cover
-      // spawns from the spawn edge and drifts across, instead of popping in.
-      cloud.prepopulate(cloudCount, {
-        x0: -CLOUD_EXTENT,
-        x1: CLOUD_EXTENT,
-        y: altitude,
-        ySpread: 25,
-        z0: -CLOUD_EXTENT,
-        z1: CLOUD_EXTENT,
-        ageByX: true,
-      });
-    }
-  }
-  reanchor(cloudEmitterId);
   if (tier >= 3) {
     const rain = addEmitter(makeRainSpec(tier));
     if (rain) reanchor(rainEmitterId);
@@ -664,12 +541,9 @@ function applyTier(tier, keepExisting = false) {
 }
 
 function removeDeadCloudEmitters() {
-  // Kill cloud emitters whose particles have all finished (the natural
-  // despawn moment after a tier change).
+  // Shader cloud layers have no emitters; particle clouds are gone.
   for (const e of [...(ctx.particles || [])]) {
-    if (e.id.startsWith(`${cloudEmitterId}-`) && (e.spec.rate ?? 0) <= 0 && e.aliveCount === 0) {
-      removeEmitter(e.id);
-    }
+    if (e.id.startsWith('weather-clouds-')) removeEmitter(e.id);
   }
 }
 
@@ -703,6 +577,7 @@ export function initWeather() {
 
 export function clearWeather() {
   removeCloudEmitters();
+  clearCloudLayers();
   removeEmitter(rainEmitterId);
   removeEmitter(mistEmitterId);
   removeEmitter(wetEmitterId);
@@ -719,13 +594,16 @@ export function updateWeather(dt) {
   }
   if (state.editorMode) return; // freeze while the map editor is open
   if (manualTier !== null) {
-    reanchor(cloudEmitterId);
     reanchor(rainEmitterId);
     reanchor(mistEmitterId);
     reanchor(wetEmitterId);
     removeDeadCloudEmitters();
-    if (manualTier > 0 && !cloudPresent(ctx.particles || [])) applyTier(manualTier, true);
+    if (manualTier > 0) applyTier(manualTier, true);
     updateLightning(dt);
+    if (cloudLayers) {
+      const t = ctx.sky?.lighting?.time ?? 0;
+      for (const l of cloudLayers) updateCloudLayer(l, dt, t);
+    }
     return;
   }
   const slot = slotIndexForTime(state.ingameTime);
@@ -737,14 +615,17 @@ export function updateWeather(dt) {
       applyTier(newTier, true);
     }
   }
-  reanchor(cloudEmitterId);
   removeDeadCloudEmitters();
   reanchor(rainEmitterId);
   reanchor(mistEmitterId);
   reanchor(wetEmitterId);
   // re-create emitters (e.g. after a map clear)
-  if (currentTier > 0 && !cloudPresent(ctx.particles || [])) applyTier(currentTier);
+  if (currentTier > 0) applyTier(currentTier);
   updateLightning(dt);
+  if (cloudLayers) {
+    const t = ctx.sky?.lighting?.time ?? 0;
+    for (const l of cloudLayers) updateCloudLayer(l, dt, t);
+  }
 }
 
 /* Manual weather override — used by the F9 time/weather menu.

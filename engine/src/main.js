@@ -492,7 +492,7 @@ function init() {
   ctx.camera = new THREE.PerspectiveCamera(state.cameraFov, window.innerWidth / window.innerHeight, 0.1, 2000);
 
   // Lighting + sky: sun rise/set system from the ocean demo (dawn -> day -> dusk)
-  ctx.sky = new Sky(ctx.scene);
+  ctx.sky = new Sky(ctx.scene, ctx.camera);
   ctx.sun = ctx.sky.sun;
   ctx.sun.castShadow = true;
   ctx.sun.shadow.mapSize.set(2048, 2048);
@@ -956,7 +956,7 @@ function animate() {
   const engineHours = daySeconds / 3600;
   const day = Math.floor(state.ingameTime / INGAME_DAY_SECONDS) + 1;
   if (!paused) {
-    ctx.sky.update({ timeOfDay: engineHours, day, sunIntensity: 1.6 }, dt);
+    ctx.sky.update({ timeOfDay: engineHours, day, sunIntensity: 1.6, camera: ctx.camera }, dt);
     ctx.scene.fog.color.copy(ctx.sky.getFogColor());
   }
   updateHitboxDebug();

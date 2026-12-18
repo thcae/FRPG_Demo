@@ -1708,7 +1708,6 @@ export function createUI(canvas) {
         items: [
           { id: 'model_male', name: 'Male Base Model', icon: '🧍', desc: 'fantasy_base_male.glb' },
           { id: 'model_female', name: 'Female Base Model', icon: '🧍', desc: 'fantasy_base_female.glb' },
-          { id: 'model_player', name: 'Legacy Hero', icon: '🦸', desc: 'player.glb' },
         ],
       },
       {

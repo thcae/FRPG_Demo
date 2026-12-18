@@ -1,11 +1,15 @@
 import * as THREE from 'three';
+import { makeSharedLighting } from './shaders/library.js';
+import { makeGlowMaterial, makeDiscMaterial, makeDomeMaterial } from './shaders/sky_shader.js';
+import { Lighting } from './shaders/lighting.js';
 
 // Sky dome, sun disc, sun glow and global lighting.
 // Gradient palette keyframes keyed on sun elevation (degrees) so the sky
 // transitions naturally through night -> dawn -> sunrise -> day.
 export class Sky {
-  constructor(scene) {
+  constructor(scene, camera = null) {
     this.scene = scene;
+    this.camera = camera;
     
     this.ambient = new THREE.AmbientLight(0xbfd6e8, 0.55);
     scene.add(this.ambient);
@@ -16,6 +20,10 @@ export class Sky {
     scene.add(this.sun);
     scene.add(this.sun.target);
 
+    // --- custom shader system ---
+    this.lighting = new Lighting();
+    this.shared = this.lighting.shared;
+
     const sunGeo = new THREE.SphereGeometry(45, 32, 32);
     this.sunMat = new THREE.MeshBasicMaterial({ color: 0xffe9b0 });
     this.sunMesh = new THREE.Mesh(sunGeo, this.sunMat);
@@ -23,8 +31,16 @@ export class Sky {
     this.sunMesh.frustumCulled = false;
     scene.add(this.sunMesh);
 
-    this.glow = this._makeGlowSprite();
-    scene.add(this.glow);
+    // Sun glow: shader billboard plane (replaces canvas sprite)
+    {
+      const gGeo = new THREE.PlaneGeometry(1, 1);
+      const gMat = makeGlowMaterial(this.shared, { coreSize: 0.72, haloIntensity: 1.05 });
+      this.glow = new THREE.Mesh(gGeo, gMat);
+      this.glow.renderOrder = 10;
+      this.glow.frustumCulled = false;
+      this.glow.scale.set(240, 240, 1);
+      scene.add(this.glow);
+    }
 
     // Moon: blue-tinted, low light. Phases scale brightness and dark limb.
     this.moon = new THREE.DirectionalLight(0x9fb8e0, 0.0);
@@ -34,36 +50,28 @@ export class Sky {
     this._lastMoonVisibility = 0;
     this._lastPhase = 1;
 
-    // Moon disc: canvas texture drawn per phase (lit fraction + blue tint).
-    this.moonCanvas = document.createElement('canvas');
-    this.moonCanvas.width = this.moonCanvas.height = 256;
-    this.moonTex = new THREE.CanvasTexture(this.moonCanvas);
-    this.moonTex.colorSpace = THREE.SRGBColorSpace;
-    const moonMat = new THREE.SpriteMaterial({ map: this.moonTex, transparent: true, depthWrite: false, depthTest: true, opacity: 1, blending: THREE.NormalBlending, fog: false });
-    this.moonMesh = new THREE.Sprite(moonMat);
-    this.moonMesh.scale.set(150, 150, 1);
-    this.moonMesh.renderOrder = 11;
-    this.moonMesh.frustumCulled = false;
-    scene.add(this.moonMesh);
-
-    // Soft blue glow behind the moon (subtle, like sun but blue)
-    const glowCanvas = document.createElement('canvas');
-    glowCanvas.width = glowCanvas.height = 256;
-    const gctx = glowCanvas.getContext('2d');
-    const ggrad = gctx.createRadialGradient(128, 128, 4, 128, 128, 128);
-    ggrad.addColorStop(0, 'rgba(200, 220, 245, 0.55)');
-    ggrad.addColorStop(0.45, 'rgba(170, 195, 230, 0.22)');
-    ggrad.addColorStop(1, 'rgba(150, 175, 220, 0)');
-    gctx.fillStyle = ggrad;
-    gctx.fillRect(0, 0, 256, 256);
-    const glowTex = new THREE.CanvasTexture(glowCanvas);
-    glowTex.colorSpace = THREE.SRGBColorSpace;
-    const glowMat = new THREE.SpriteMaterial({ map: glowTex, transparent: true, depthWrite: false, depthTest: true, opacity: 0, blending: THREE.AdditiveBlending, fog: false });
-    this.moonGlow = new THREE.Sprite(glowMat);
-    this.moonGlow.renderOrder = 10;
-    this.moonGlow.frustumCulled = false;
-    this.moonGlow.scale.set(210, 210, 1);
-    scene.add(this.moonGlow);
+    // Moon disc: custom shader (lit limb + phase eclipse handled in-shader)
+    {
+      const mGeo = new THREE.PlaneGeometry(1, 1);
+      const mMat = makeDiscMaterial(this.shared);
+      mMat.uniforms.uCoreSize.value = 0.78;
+      mMat.uniforms.uOpacity.value = 1.0;
+      this.moonMesh = new THREE.Mesh(mGeo, mMat);
+      this.moonMesh.renderOrder = 11;
+      this.moonMesh.frustumCulled = false;
+      this.moonMesh.scale.set(150, 150, 1);
+      scene.add(this.moonMesh);
+    }
+    // Moon glow: custom shader billboard (blue-tinted)
+    {
+      const mGeo = new THREE.PlaneGeometry(1, 1);
+      const gMat = makeGlowMaterial(this.shared, { coreSize: 0.86, haloIntensity: 0.75 });
+      this.moonGlow = new THREE.Mesh(mGeo, gMat);
+      this.moonGlow.renderOrder = 10;
+      this.moonGlow.frustumCulled = false;
+      this.moonGlow.scale.set(210, 210, 1);
+      scene.add(this.moonGlow);
+    }
 
 
     // Gradient sky dome with a sun glow baked into the horizon.
@@ -108,7 +116,7 @@ export class Sky {
     this.background = new THREE.Color(0x7fb2d9);
     scene.background = this.background;
 
-    this._apply({ sunIntensity: 1.4, timeOfDay: 5.5, fogDensity: 0.012, timeSpeed: 0 });
+    this._apply({ sunIntensity: 1.4, timeOfDay: 5.5, fogDensity: 0.012, timeSpeed: 0 }, 0);
   }
 
   // Polaris: bright, soft glow, four-point glint, fixed just under the zenith.
@@ -215,26 +223,6 @@ export class Sky {
     const open = 1 - Math.sin(Math.min(progress, 1) * Math.PI); // 1 -> 0 -> 1
     const s = eye.baseScale * (0.10 + 0.90 * Math.max(0, open));
     eye.sprite.scale.set(eye.baseScale, s, 1);
-  }
-
-  _makeGlowSprite() {
-    const canvas = document.createElement('canvas');
-    canvas.width = canvas.height = 256;
-    const ctx = canvas.getContext('2d');
-    const grad = ctx.createRadialGradient(128, 128, 4, 128, 128, 128);
-    grad.addColorStop(0, 'rgba(255,240,200,0.95)');
-    grad.addColorStop(0.25, 'rgba(255,214,150,0.5)');
-    grad.addColorStop(0.6, 'rgba(255,180,100,0.18)');
-    grad.addColorStop(1, 'rgba(255,170,90,0)');
-    ctx.fillStyle = grad;
-    ctx.fillRect(0, 0, 256, 256);
-    const tex = new THREE.CanvasTexture(canvas);
-    tex.colorSpace = THREE.SRGBColorSpace;
-    const mat = new THREE.SpriteMaterial({ map: tex, transparent: true, depthWrite: false, depthTest: true, opacity: 1, blending: THREE.AdditiveBlending, fog: false });
-    const sprite = new THREE.Sprite(mat);
-    sprite.scale.set(240, 240, 1);
-    sprite.renderOrder = 12;
-    return sprite;
   }
 
   // Procedural night-sky texture: higher resolution, denser star field,
@@ -396,64 +384,14 @@ export class Sky {
 
   _makeDome() {
     const geo = new THREE.SphereGeometry(780, 32, 24);
-    const mat = new THREE.ShaderMaterial({
-      side: THREE.BackSide,
-      depthWrite: false,
-      transparent: true,
-      opacity: 1.0,
-      uniforms: {
-        uZenith: { value: new THREE.Color(0x7fb2d9) },
-        uHorizon: { value: new THREE.Color(0xcfe3f0) },
-        uBelow: { value: new THREE.Color(0x0b1530) },
-        uSunDir: { value: new THREE.Vector3(0, 1, 0) },
-        uSunColor: { value: new THREE.Color(0xffb36b) },
-        uGlow: { value: 0.0 },
-        uGlowSpread: { value: 1.6 },
-        uOpacity: { value: 1.0 },
-      },
-      vertexShader: /* glsl */ `
-        varying vec3 vDir;
-        void main() {
-          vDir = normalize(position);
-          vec4 mv = modelViewMatrix * vec4(position, 1.0);
-          gl_Position = projectionMatrix * mv;
-        }
-      `,
-      fragmentShader: /* glsl */ `
-        varying vec3 vDir;
-        uniform vec3 uZenith;
-        uniform vec3 uHorizon;
-        uniform vec3 uBelow;
-        uniform vec3 uSunDir;
-        uniform vec3 uSunColor;
-        uniform float uGlow;
-        uniform float uGlowSpread;
-        uniform float uOpacity;
-        void main() {
-          vec3 d = normalize(vDir);
-          float h = d.y;
-          // Vertical gradient: zenith at top, horizon at 0, below-horizon dark.
-          float t = pow(clamp(h, 0.0, 1.0), 0.55);
-          vec3 col = mix(uHorizon, uZenith, t);
-          if (h < 0.0) col = mix(uHorizon, uBelow, clamp(-h * 4.5, 0.0, 1.0));
-          // Sun glow: bright radial halo around the sun direction.
-          float cosAngle = dot(d, normalize(uSunDir));
-          float halo = pow(clamp(cosAngle, 0.0, 1.0), uGlowSpread);
-          float wide = pow(clamp(cosAngle, 0.0, 1.0), 3.0) * 0.45;
-          // Stronger glow right at the horizon band (sunrise/sunset).
-          float band = 1.0 - clamp(abs(h) / 0.45, 0.0, 1.0);
-          col += uSunColor * (halo * 1.15 + wide) * (0.35 + band * 1.1) * uGlow;
-          gl_FragColor = vec4(col, uOpacity);
-        }
-      `,
-    });
+    const mat = makeDomeMaterial(this.shared);
     const mesh = new THREE.Mesh(geo, mat);
     mesh.renderOrder = 9;
     mesh.frustumCulled = false;
     return mesh;
   }
 
-  // Elevation keyframes: every 6°-ish from night to full day.
+// Elevation keyframes: every 6°-ish from night to full day.
   // Colors are tuned to mimic real dawn/sunrise palettes.
   static KEYFRAMES = [
     { elev: -10, zenith: '#04060f', horizon: '#131a33', below: '#05070f', sun: '#ff9a50', glow: 0.0,  ambi: '#2c3a5e', ambI: 0.14, fog: '#0b1530' },
@@ -491,7 +429,7 @@ export class Sky {
     return k[k.length - 1];
   }
 
-  _apply(settings) {
+  _apply(settings, dt = 0) {
     const elev = this._elevationFor(settings.timeOfDay ?? this._timeOfDay ?? 12);
     const azim = Math.PI * 0.15;
     const dist = 200;
@@ -577,6 +515,21 @@ export class Sky {
     this.moon.position.set(mdx, mdy, mdz);
     const moonDir = new THREE.Vector3(mdx, mdy, mdz).normalize();
     this._moonDir.copy(moonDir);
+
+    // --- shared lighting (drives every shader) ---
+    this.lighting.update({
+      elevation: elev,
+      visibility,
+      sunDir,
+      sunColor: typeof pal.sun === 'string' ? new THREE.Color(pal.sun) : pal.sun,
+      sunIntensity: settings.sunIntensity ?? 1.4,
+      moonDir,
+      moonColor: new THREE.Color(0x9fb8e0),
+      moonIntensity: moonI,
+      moonVisibility: moonVisibility,
+      moonPhase: phase,
+      day,
+    }, dt);
     this.moon.color.copy(new THREE.Color(0x9fb8e0).lerp(new THREE.Color(0xb9cee4), phase * 0.5));
 
     // Ambient night boost from the moon (blue tint)
@@ -587,20 +540,30 @@ export class Sky {
     // Fog blue tint at night from the moon
     this.fogColor.lerp(new THREE.Color(0x1a2440), moonVisibility * phase * 0.5);
 
-    // Moon disc & glow
-    this._drawMoonTexture(phase, this.background);
+    // Moon disc & glow (custom shaders, billboard to camera)
     this.moonMesh.position.copy(moonDir).multiplyScalar(735);
     this.moonGlow.position.copy(moonDir).multiplyScalar(735);
     this.moonMesh.visible = moonVisibility > 0.001;
     this.moonGlow.visible = moonVisibility > 0.001;
-    this.moonMesh.material.opacity = 1;
+    if (this.camera) {
+      this.moonMesh.quaternion.copy(this.camera.quaternion);
+      this.moonGlow.quaternion.copy(this.camera.quaternion);
+    }
     const moonScale = 140 + phase * 55;
     this.moonMesh.scale.set(moonScale, moonScale, 1);
     const moonGlowScale = moonScale * 0.78;
     this.moonGlow.scale.set(moonGlowScale, moonGlowScale, 1);
-    this.moonGlow.material.opacity = moonVisibility * (0.25 + phase * 0.5);
+    this.moonMesh.material.uniforms.uOpacity.value = moonVisibility;
+    this.moonMesh.material.uniforms.uPhase.value = phase;
+    this.moonMesh.material.uniforms.uCoreColor.value.copy(new THREE.Color(0xf2f7ff));
+    this.moonMesh.material.uniforms.uHaloColor.value.copy(new THREE.Color(0x9fb8e0));
+    this.moonGlow.material.uniforms.uOpacity.value = moonVisibility * (0.25 + phase * 0.55);
+    this.moonGlow.material.uniforms.uCoreSize.value = 0.86;
+    this.moonGlow.material.uniforms.uHaloIntensity.value = 0.75;
+    this.moonGlow.material.uniforms.uCoreColor.value.copy(new THREE.Color(0x9fb8e0));
+    this.moonGlow.material.uniforms.uHaloColor.value.copy(new THREE.Color(0xb9cee4));
 
-    // Sun disc & glow (visible only above horizon)
+    // Sun disc & glow
     this.sunMesh.position.copy(sunDir).multiplyScalar(735);
     this.glow.position.copy(sunDir).multiplyScalar(735);
     this.sunMesh.visible = discVisibility > 0.001;
@@ -613,10 +576,15 @@ export class Sky {
     this.sunMat.color.lerp(new THREE.Color(0xffd08a), THREE.MathUtils.clamp(1 - Math.abs(elev) / 30, 0, 1));
 
     this._sunDir.copy(sunDir);
-    this.glow.material.opacity = visibility * (0.55 + pal.glow * 0.55);
-    // Glow sprite tint follows sun color
+    // Sun glow: custom shader billboard
+    if (this.camera) this.glow.quaternion.copy(this.camera.quaternion);
     const glowColor = this.sunMat.color.clone();
-    this.glow.material.color = glowColor;
+    const gMat = this.glow.material;
+    gMat.uniforms.uOpacity.value = visibility * (0.55 + pal.glow * 0.55);
+    gMat.uniforms.uCoreSize.value = 0.72;
+    gMat.uniforms.uHaloIntensity.value = 1.05;
+    gMat.uniforms.uCoreColor.value.copy(glowColor);
+    gMat.uniforms.uHaloColor.value.copy(glowColor);
     const glowScale = 220 + (1 - Math.min(Math.abs(elev) / 30, 1)) * 130;
     this.glow.scale.set(glowScale, glowScale, 1);
   }
@@ -642,38 +610,6 @@ export class Sky {
     return this._lastPhase ?? 1;
   }
 
-  // Draw the moon disc for a given phase (0..1). Blue-tinted lit limb.
-  _drawMoonTexture(phase, skyColor = null) {
-    const c = this.moonCanvas, ctx = c.getContext('2d');
-    const r = 104, cx = 128, cy = 128;
-    ctx.clearRect(0, 0, c.width, c.height);
-    // Lit limb with a soft radial gradient (shinier, subtle crater-free)
-    const grad = ctx.createRadialGradient(cx, cy, r * 0.05, cx, cy, r);
-    grad.addColorStop(0, '#f2f7ff');
-    grad.addColorStop(0.75, '#dfe9f6');
-    grad.addColorStop(1, '#b9c6da');
-    ctx.beginPath();
-    ctx.arc(cx, cy, r, 0, Math.PI * 2);
-    ctx.fillStyle = grad;
-    ctx.fill();
-    // Dark part revealed by the phase (single offset disk = crescent), clipped to the lit limb
-    const p = Math.max(0, Math.min(1, phase));
-    const dark = 1 - p;
-    if (dark > 0.001) {
-      ctx.save();
-      ctx.beginPath();
-      ctx.arc(cx, cy, r, 0, Math.PI * 2);
-      ctx.clip();
-      const off = dark * 1.5 * r;
-      ctx.beginPath();
-      ctx.arc(cx - off, cy, r + 2, 0, Math.PI * 2);
-      ctx.fillStyle = '#0d1626';
-      ctx.fill();
-      ctx.restore();
-    }
-    this.moonTex.needsUpdate = true;
-  }
-
   // Moon phase for an ingame day. Day 1 partial, Day 2 first full moon, then a 4-day cycle.
   _phaseForDay(day) {
     const cycle = [0.30, 1.00, 0.70, 0.45];
@@ -696,7 +632,7 @@ export class Sky {
 
   update(settings, dt = 0) {
     this._timeOfDay = settings.timeOfDay;
-    this._apply(settings);
+    this._apply(settings, dt);
     if (dt > 0) {
       this._eyeBlinkTime += dt;
       for (const eye of this.eyes) {

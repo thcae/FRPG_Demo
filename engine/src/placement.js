@@ -33,7 +33,6 @@ export const BUILD_SPECS = {
   /* ---- models (free placement on the ground) ---- */
   model_male:      { label: 'Male Base Model', glb: './models/fantasy_base_male.glb',  snapTile: false, kind: 'model', targetHeight: PLAYER_HEIGHT },
   model_female:    { label: 'Female Base Model', glb: './models/fantasy_base_female.glb', snapTile: false, kind: 'model', targetHeight: PLAYER_HEIGHT },
-  model_player:    { label: 'Legacy Hero',     glb: './models/player.glb',             snapTile: false, kind: 'model', targetHeight: PLAYER_HEIGHT },
   /* ---- entities: chests (free placement on the ground) ---- */
   chest_normal:    { label: 'Chest',           glb: './models/chest.glb',              snapTile: false, kind: 'entity', chestType: 'normal', targetHeight: 1.0 },
   chest_loot:      { label: 'Loot Chest',      glb: './models/loot_chest.glb',         snapTile: false, kind: 'entity', chestType: 'loot',   targetHeight: 1.0 },
@@ -160,13 +159,12 @@ export async function preloadPlacementModels() {
   }
   const male = await loadGLB('./models/fantasy_base_male.glb', PLAYER_HEIGHT);
   const female = await loadGLB('./models/fantasy_base_female.glb', PLAYER_HEIGHT);
-  const player = await loadGLB('./models/player.glb', PLAYER_HEIGHT);
   const chest = await loadGLB('./models/chest.glb', 1.0);
   const lootChest = await loadGLB('./models/loot_chest.glb', 1.0);
   const rat = await loadGLB('./models/rat.glb', 0.55);
   baseModels = {
     workbench, smithy_oven: oven, tileset,
-    model_male: male, model_female: female, model_player: player,
+    model_male: male, model_female: female,
     chest_normal: chest, chest_loot: lootChest,
     npc_shop: male, npc_quest: male,
     enemy_rat: rat,
