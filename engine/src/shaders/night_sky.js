@@ -101,7 +101,10 @@ export function makeNightSkyMaterial(shared, { opacity = 1.0 } = {}) {
                    + starCol * 1.15 * bright * twinkle
                    + starCol * 1.15 * halo;
         stars *= occ * horizFade;
-        stars += starCol * starBright * uStarBoost;   // extra brightness during flash
+        // extra brightness during flash — applied to the star's own core/halo
+        // shape (not the whole grid cell, which lit up as huge square blocks)
+        // and respecting the sun/moon occlusion + horizon fade.
+        stars += starCol * (bright + halo) * uStarBoost * occ * horizFade;
 
         // ---- Milky-Way band (clumpy diagonal arc) ----
         vec3 bandAxis = normalize(vec3(1.0, 0.38, 0.32));
