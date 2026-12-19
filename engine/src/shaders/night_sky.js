@@ -57,6 +57,8 @@ export function makeNightSkyMaterial(shared, { opacity = 1.0 } = {}) {
       uniform vec3 uMoonDir;
       uniform float uTime;
       uniform float uFlash;
+      uniform vec3 uStrikePos;
+      uniform float uStrikeStrength;
       uniform float uElevation;
       void main() {
         vec3 dir = normalize(vDir);
@@ -141,8 +143,13 @@ export function makeNightSkyMaterial(shared, { opacity = 1.0 } = {}) {
 
         vec3 starsAndSky = col + stars + milky + nebCol + polaris;
 
-        // ---- lightning: faint white-blue flash through the sky ----
-        starsAndSky += (uSunColor * 0.35 + vec3(0.30, 0.38, 0.55)) * uFlash * 0.55;
+        // ---- lightning: soft glow rising from the strike point ----
+        vec3 strikeDir = normalize(vec3(uStrikePos.x, 380.0, uStrikePos.z));
+        float strikeCos = dot(dir, strikeDir);
+        float strikeGlow = exp(-pow(max(0.0, 1.0 - strikeCos), 2.0) * 26.0) * uStrikeStrength;
+        starsAndSky += (uSunColor * 0.35 + vec3(0.30, 0.38, 0.55)) * uFlash * 0.45
+                     * (0.35 + 0.65 * strikeGlow)
+                     + uSunColor * strikeGlow * 0.6;
 
         // subtle dither to avoid banding
         float dither = hash21(gl_FragCoord.xy + uTime * 1.7) * 0.02;

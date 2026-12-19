@@ -11,6 +11,7 @@ import { controls } from './controls.js';
 import { createUI } from './ui.js';
 import { ctx, state, xpForLevel, TIME_SCALE, INGAME_DAY_SECONDS, INGAME_DAY_HOURS, PLAYER_HEIGHT } from './state.js';
 import { createTerrain, buildProceduralHero, loadPlayerModel } from './world.js';
+import { loadGrass, updateGrass } from './grass.js';
 import { applyPhysics, reset } from './player.js';
 import { useHeldEquipment, hotbarAction } from './equipment.js';
 import { loadEnemyAndNPCs, updateEnemy, updateNPC, respawnEnemy, loadChests, removeChest } from './entities.js';
@@ -504,6 +505,7 @@ function init() {
   // Flat, empty test map: checkerboard grid (texture generated once)
   ctx.terrain = createTerrain();
   ctx.scene.add(ctx.terrain);
+  loadGrass();   // instanced grass clumps — one draw call, custom shader
 
   // Player group (procedural fallback, then replaced by Blender GLB)
   ctx.playerGroup = new THREE.Group();
@@ -937,6 +939,7 @@ function animate() {
     if (ui && ui.tickCrafting) ui.tickCrafting(dt);
     for (const npc of ctx.npcs) updateNPC(npc, dt, npc === activeNPC);
     updateFirs(dt, ctx.firTrees);
+    updateGrass(dt);
     updateOakTrees(dt, ctx.oakTrees);
     updateRocks(dt);
     updateOreRocks(dt);

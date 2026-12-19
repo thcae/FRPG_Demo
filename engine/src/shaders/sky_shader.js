@@ -104,6 +104,9 @@ export function makeDomeMaterial(shared) {
       uniform float uGlowSpread;
       uniform float uOpacity;
       uniform float uFlash;
+      uniform vec3 uStrikePos;
+      uniform float uStrikeStrength;
+      uniform float uTime;
       void main() {
         vec3 d = normalize(vDir);
         float h = d.y;
@@ -118,8 +121,15 @@ export function makeDomeMaterial(shared) {
         float wide = pow(clamp(cosAngle, 0.0, 1.0), 3.0) * 0.45;
         float band = 1.0 - clamp(abs(h) / 0.45, 0.0, 1.0);
         col += uSunColor * (halo * 1.15 + wide) * (0.35 + band * 1.1) * uGlow;
-        // lightning: hard flash through the whole dome
-        col += uSunColor * uFlash * 0.55;
+        // lightning: soft glow rising from the strike point — fades with
+        // angular distance from the strike, then a gentle full-dome tint
+        vec3 strikeDir = normalize(vec3(uStrikePos.x, 380.0, uStrikePos.z));
+        float strikeCos = dot(d, strikeDir);
+        float glow = exp(-pow(max(0.0, 1.0 - strikeCos), 2.0) * 28.0) * uStrikeStrength;
+        float wrap = smoothstep(0.0, 0.28, uFlash);
+        col += uSunColor * (glow * (0.85 + 0.35 * glow) * 1.15 + uFlash * 0.16 * wrap);
+        // subtle dither to avoid banding in the glow falloff
+        col += hash21(gl_FragCoord.xy + uTime * 2.1) * 0.012;
         gl_FragColor = vec4(col, uOpacity);
       }
     `,

@@ -30,6 +30,8 @@ export function makeDaySkyMaterial(shared, { opacity = 0.16 } = {}) {
       uniform vec3 uSunColor;
       uniform float uTime;
       uniform float uFlash;
+      uniform vec3 uStrikePos;
+      uniform float uStrikeStrength;
       void main() {
         vec3 dir = normalize(vDir);
 
@@ -59,8 +61,13 @@ export function makeDaySkyMaterial(shared, { opacity = 0.16 } = {}) {
         float horizFade = smoothstep(-0.02, 0.18, dir.y);
         polaris *= horizFade;
 
-        // lightning: faint white-blue pulse
-        polaris += (uSunColor * 0.35 + vec3(0.30, 0.38, 0.55)) * uFlash * 0.4;
+        // lightning: soft glow rising from the strike point
+        vec3 strikeDir = normalize(vec3(uStrikePos.x, 380.0, uStrikePos.z));
+        float strikeCos = dot(dir, strikeDir);
+        float strikeGlow = exp(-pow(max(0.0, 1.0 - strikeCos), 2.0) * 26.0) * uStrikeStrength;
+        polaris += (uSunColor * 0.35 + vec3(0.30, 0.38, 0.55)) * uFlash * 0.35
+                 * (0.35 + 0.65 * strikeGlow)
+                 + uSunColor * strikeGlow * 0.5;
 
         gl_FragColor = vec4(polaris, uOpacity);
       }
