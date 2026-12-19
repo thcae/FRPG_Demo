@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { makeSharedLighting } from './shaders/library.js';
 import { makeGlowMaterial, makeDiscMaterial, makeDomeMaterial } from './shaders/sky_shader.js';
 import { Lighting } from './shaders/lighting.js';
+import { makeShaft, updateShaftCone, updateShaftMaterial } from './shaders/shafts.js';
 
 // Sky dome, sun disc, sun glow and global lighting.
 // Gradient palette keyframes keyed on sun elevation (degrees) so the sky
@@ -73,6 +74,12 @@ export class Sky {
       scene.add(this.moonGlow);
     }
 
+
+    // Volumetric sun/moon shafts — tapered beam cones through the sky
+    this.sunShaft = makeShaft(this.shared, { tint: 0xffe0a8, glow: 0xffc98a, height: 400, baseRadius: 120 });
+    scene.add(this.sunShaft);
+    this.moonShaft = makeShaft(this.shared, { tint: 0xbfd6f2, glow: 0x9fb8e0, height: 400, baseRadius: 105 });
+    scene.add(this.moonShaft);
 
     // Gradient sky dome with a sun glow baked into the horizon.
     this.dome = this._makeDome();
@@ -587,6 +594,17 @@ export class Sky {
     gMat.uniforms.uHaloColor.value.copy(glowColor);
     const glowScale = 220 + (1 - Math.min(Math.abs(elev) / 30, 1)) * 130;
     this.glow.scale.set(glowScale, glowScale, 1);
+
+    // Volumetric shafts: sun (warm) and moon (blue) beams through the clouds
+    const sunShaftOpacity = visibility * (0.55 + pal.glow * 0.65);
+    updateShaftCone(this.sunShaft, sunDir, 210, 210);
+    updateShaftMaterial(this.sunShaft, { intensity: visibility * 1.5, opacity: Math.min(1.0, sunShaftOpacity + 0.15), streak: 0.95 });
+    this.sunShaft.visible = visibility > 0.02;
+
+    const moonShaftOpacity = moonVisibility * (0.45 + phase * 0.55);
+    updateShaftCone(this.moonShaft, moonDir, 210, 210);
+    updateShaftMaterial(this.moonShaft, { intensity: moonVisibility * 1.35, opacity: Math.min(1.0, moonShaftOpacity + 0.2), streak: 0.85 });
+    this.moonShaft.visible = moonVisibility > 0.02 && moonElev > -2;
   }
 
   getFogColor() {
