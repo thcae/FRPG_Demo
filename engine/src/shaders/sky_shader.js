@@ -110,6 +110,9 @@ export function makeDomeMaterial(shared) {
         float t = pow(clamp(h, 0.0, 1.0), 0.55);
         vec3 col = mix(uHorizon, uZenith, t);
         if (h < 0.0) col = mix(uHorizon, uBelow, clamp(-h * 4.5, 0.0, 1.0));
+        // subtle warm haze hugging the horizon
+        float haze = 1.0 - clamp(abs(h) / 0.35, 0.0, 1.0);
+        col += uSunColor * haze * 0.10 * (0.5 + uGlow);
         float cosAngle = dot(d, normalize(uSunDir));
         float halo = pow(clamp(cosAngle, 0.0, 1.0), uGlowSpread);
         float wide = pow(clamp(cosAngle, 0.0, 1.0), 3.0) * 0.45;

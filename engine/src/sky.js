@@ -1,10 +1,184 @@
 import * as THREE from 'three';
 import { makeSharedLighting } from './shaders/library.js';
 import { makeGlowMaterial, makeDiscMaterial, makeDomeMaterial } from './shaders/sky_shader.js';
+import { makeNightSkyMaterial } from './shaders/night_sky.js';
+import { makeDaySkyMaterial } from './shaders/day_sky.js';
+import { getSpriteTexture } from './particles.js';
+import { ctx } from './state.js';
 import { Lighting } from './shaders/lighting.js';
 import { makeShaft, updateShaftCone, updateShaftMaterial } from './shaders/shafts.js';
 import { makeEyeMaterial, updateEyeMaterial } from './shaders/eye_shader.js';
 import { addEmitter } from './particles.js';
+
+
+/* ---- Shooting stars ------------------------------------------------
+   CPU-integrated shooting-star bursts: one bright head + tail particles,
+   spawning rarely and only at night. Additive-blended so they read as
+   light streaks against the night sky. */
+class ShootingStars {
+  constructor(scene) {
+    this.scene = scene;
+    this.COUNT = 256;
+    this.positions = new Float32Array(this.COUNT * 3);
+    this.colors = new Float32Array(this.COUNT * 3);
+    this.alphas = new Float32Array(this.COUNT);
+    this.size = new Float32Array(this.COUNT);
+    this.stars = [];
+    this.nextBurst = 1.5 + Math.random() * 6.0;
+    this.active = false;
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute('position', new THREE.BufferAttribute(this.positions, 3));
+    geo.setAttribute('aSize', new THREE.BufferAttribute(this.size, 1));
+    geo.setAttribute('aColor', new THREE.BufferAttribute(this.colors, 3));
+    geo.setAttribute('aAlpha', new THREE.BufferAttribute(this.alphas, 1));
+    geo.setDrawRange(0, this.COUNT);
+    this.geometry = geo;
+    this.material = new THREE.ShaderMaterial({
+      vertexShader: /* glsl */`
+        attribute float aSize;
+        attribute vec3 aColor;
+        attribute float aAlpha;
+        uniform float uScale;
+        uniform float uMaxPoint;
+        varying vec3 vColor;
+        varying float vAlpha;
+        void main() {
+          vColor = aColor;
+          vAlpha = aAlpha;
+          vec4 mv = modelViewMatrix * vec4(position, 1.0);
+          float depth = -mv.z;
+          if (depth < 1.0) {
+            gl_Position = vec4(0.0, 0.0, 2.0, 1.0);
+            gl_PointSize = 1.0;
+            return;
+          }
+          gl_PointSize = clamp(aSize * uScale / depth, 1.0, min(16.0, uMaxPoint));
+          gl_Position = projectionMatrix * mv;
+        }
+      `,
+      fragmentShader: /* glsl */`
+        uniform sampler2D uTex;
+        varying vec3 vColor;
+        varying float vAlpha;
+        void main() {
+          vec4 tex = texture2D(uTex, gl_PointCoord);
+          float d = length(gl_PointCoord - vec2(0.5));
+          if (d > 0.5) discard;
+          gl_FragColor = vec4(vColor, vAlpha * tex.a);
+        }
+      `,
+      uniforms: {
+        uScale: { value: 1.0 },
+        uMaxPoint: { value: 12.0 },
+        uTex: { value: getSpriteTexture() },
+      },
+      transparent: true,
+      depthWrite: false,
+      blending: THREE.AdditiveBlending,
+    });
+    this.points = new THREE.Points(this.geometry, this.material);
+    this.points.frustumCulled = false;
+    this.points.renderOrder = 10.6;
+    this.points.visible = false;
+    scene.add(this.points);
+  }
+
+  setActive(v) {
+    this.active = v;
+    this.points.visible = v;
+    if (!v && this.stars.length) {
+      for (const s of this.stars) s.alive = false;
+      this.stars = [];
+    }
+  }
+
+  _spawnStar(camPos) {
+    if (!camPos || this.stars.length > 12) return;
+    // Random point high in the sky above the player
+    const az = Math.random() * Math.PI * 2;
+    const el = 0.42 + Math.random() * 0.55;
+    const dist = 230 + Math.random() * 80;
+    const dir = new THREE.Vector3(Math.cos(el) * Math.cos(az), Math.sin(el), Math.cos(el) * Math.sin(az)).normalize();
+    const px = camPos.x + dir.x * dist;
+    const py = Math.max(90, camPos.y + dir.y * dist);
+    const pz = camPos.z + dir.z * dist;
+    // random lateral direction, mostly horizontal, slightly downward
+    const az2 = Math.random() * Math.PI * 2;
+    const vel = new THREE.Vector3(Math.cos(az2), -(0.06 + Math.random() * 0.14), Math.sin(az2)).normalize()
+      .multiplyScalar(190 + Math.random() * 120);
+    this.stars.push({
+      pos: new THREE.Vector3(px, py, pz),
+      vel,
+      age: 0,
+      maxLife: 0.45 + Math.random() * 0.35,
+      alive: true,
+    });
+  }
+
+  update(dt, camPos, nightFactor, fovHeight) {
+    if (!this.active) return;
+    this.nextBurst -= dt;
+    if (this.nextBurst <= 0) {
+      this.nextBurst = 7.0 + Math.random() * 10.0;
+      this._spawnStar(camPos);
+      if (Math.random() < 0.30 && nightFactor > 0.6) {   // flare second star
+        this._spawnStar(camPos);
+      }
+    }
+    // faint warm/blue color, brighter at head
+    let nextIdx = 0;
+    for (const s of this.stars) {
+      if (!s.alive) continue;
+      s.age += dt;
+      if (s.age >= s.maxLife) { s.alive = false; continue; }
+      const t = s.age / s.maxLife;
+      const vel = s.vel;
+      const head = s.pos.clone();
+      // head: tiny crisp dot
+      const i3 = nextIdx * 3;
+      this.positions[i3] = head.x; this.positions[i3 + 1] = head.y; this.positions[i3 + 2] = head.z;
+      this.size[nextIdx] = 3.8 + (1 - t) * 2.2;
+      this.colors[i3] = 1.00; this.colors[i3 + 1] = 0.98; this.colors[i3 + 2] = 0.90;
+      this.alphas[nextIdx] = nightFactor * (1.0 - t) * 0.85;
+      nextIdx++;
+      // small halo glow at the head (dim, slightly wider)
+      const i3b = nextIdx * 3;
+      this.positions[i3b] = head.x; this.positions[i3b + 1] = head.y; this.positions[i3b + 2] = head.z;
+      this.size[nextIdx] = 5.0 + (1 - t) * 2.5;
+      this.colors[i3b] = 0.70; this.colors[i3b + 1] = 0.80; this.colors[i3b + 2] = 1.00;
+      this.alphas[nextIdx] = nightFactor * (1.0 - t) * 0.22;
+      nextIdx++;
+      // trail: 9 thin streaks fading away from the head
+      const TRAIL = 9;
+      for (let k = 1; k <= TRAIL; k++) {
+        const tt = t + k * 0.055;
+        const tp = head.clone().addScaledVector(-vel, k * 0.024);
+        if (tt < 1.15 && nextIdx < this.COUNT) {
+          const i = nextIdx * 3;
+          this.positions[i] = tp.x; this.positions[i + 1] = tp.y; this.positions[i + 2] = tp.z;
+          this.size[nextIdx] = 4.5 - k * 0.30 + (1 - tt) * 1.4;
+          this.colors[i] = 0.85; this.colors[i + 1] = 0.92; this.colors[i + 2] = 1.00;
+          this.alphas[nextIdx] = nightFactor * (1.0 - tt) * (0.60 - k * 0.050);
+          nextIdx++;
+        }
+      }
+      s.pos.copy(s.pos).addScaledVector(vel, dt);
+    }
+    this.stars = this.stars.filter(s => s.alive);
+    // fill remaining particles with zero alpha
+    for (let i = nextIdx; i < this.COUNT; i++) this.alphas[i] = 0;
+    // uScale uniform
+    const height = fovHeight ?? 1;
+    const fov = 60;
+    const uScale = height / (2.0 * Math.tan(THREE.MathUtils.degToRad(fov * 0.5)));
+    this.material.uniforms.uScale.value = uScale;
+    this.material.uniforms.uMaxPoint.value = 12.0;
+    this.geometry.attributes.position.needsUpdate = true;
+    this.geometry.attributes.aSize.needsUpdate = true;
+    this.geometry.attributes.aColor.needsUpdate = true;
+    this.geometry.attributes.aAlpha.needsUpdate = true;
+  }
+}
 
 // Sky dome, sun disc, sun glow and global lighting.
 // Gradient palette keyframes keyed on sun elevation (degrees) so the sky
@@ -19,6 +193,7 @@ export class Sky {
 
     this._sunDir = new THREE.Vector3(0, 1, 0);
     this._lastVisibility = 1;
+    this._lastNightFactor = 0;
     this.sun = new THREE.DirectionalLight(0xfff2d8, 1.4);
     scene.add(this.sun);
     scene.add(this.sun.target);
@@ -87,15 +262,16 @@ export class Sky {
     this.dome = this._makeDome();
     scene.add(this.dome);
 
-    // Night sky dome: procedural canvas texture, fades in at night.
-    this.nightTex = this._makeNightTexture();
+    // Night sky dome: procedural shader (stars/Milky-Way/nebulae/Polaris).
     this.nightDome = this._makeNightDome();
     scene.add(this.nightDome);
 
-    // Day-only faint dome: Polaris only; the five eyes are shader billboards.
-    this.dayTex = this._makeDayTexture();
+    // Day-only faint dome: Polaris only (custom shader, additive).
     this.dayDome = this._makeDayDome();
     scene.add(this.dayDome);
+
+    // Shooting stars (custom CPU-integrated emitter, active at night).
+    this.shootingStars = new ShootingStars(scene);
 
     // Five mana-god eyes in the sky (custom shader discs + ambient sparks).
     // Canonical mana colors: fire, frost, arcane, nature, holy.
@@ -185,44 +361,6 @@ export class Sky {
     this._apply({ sunIntensity: 1.4, timeOfDay: 5.5, fogDensity: 0.012, timeSpeed: 0 }, 0);
   }
 
-  // Polaris: bright, soft glow, four-point glint, fixed just under the zenith.
-  _drawPolaris(ctx, W, H) {
-    const px = W * 0.5, py = H * 0.12;
-    const K = W / 8192;
-    const pg = ctx.createRadialGradient(px, py, 0, px, py, 200 * K);
-    pg.addColorStop(0, 'rgba(255, 235, 190, 0.9)');
-    pg.addColorStop(0.18, 'rgba(255, 220, 160, 0.4)');
-    pg.addColorStop(0.5, 'rgba(180, 210, 255, 0.14)');
-    pg.addColorStop(1, 'rgba(180, 210, 255, 0)');
-    ctx.fillStyle = pg;
-    ctx.beginPath(); ctx.arc(px, py, 200 * K, 0, Math.PI * 2); ctx.fill();
-    ctx.fillStyle = '#fff8ec';
-    ctx.beginPath(); ctx.arc(px, py, 10.4 * K, 0, Math.PI * 2); ctx.fill();
-    ctx.strokeStyle = 'rgba(255, 245, 225, 0.6)';
-    ctx.lineWidth = 4.4 * K;
-    ctx.beginPath();
-    ctx.moveTo(px - 64 * K, py); ctx.lineTo(px + 64 * K, py);
-    ctx.moveTo(px, py - 64 * K); ctx.lineTo(px, py + 64 * K);
-    ctx.stroke();
-  }
-
-  // Day texture: transparent background, only Polaris; the five eyes are shader billboards.
-  _makeDayTexture() {
-    const W = 4096, H = 2048;
-    const canvas = document.createElement('canvas');
-    canvas.width = W; canvas.height = H;
-    const ctx = canvas.getContext('2d');
-    ctx.clearRect(0, 0, W, H);
-    this._drawPolaris(ctx, W, H);
-    const tex = new THREE.CanvasTexture(canvas);
-    tex.colorSpace = THREE.SRGBColorSpace;
-    tex.wrapS = THREE.RepeatWrapping;
-    tex.wrapT = THREE.ClampToEdgeWrapping;
-    tex.anisotropy = 8;
-    return tex;
-  }
-
-
   // Blink animation for one eye: natural eyelid motion.
   // Snap shut quickly, brief hold closed, then slow release.
   // Returns open (0 = fully closed, 1 = fully open).
@@ -242,148 +380,9 @@ export class Sky {
     return open;
   }
 
-  // Procedural night-sky texture: higher resolution, denser star field,
-  // and a proper Milky-Way band (dense, thin, slightly clumpy).
-  _makeNightTexture() {
-    const W = 4096, H = 2048;
-    const canvas = document.createElement('canvas');
-    canvas.width = W; canvas.height = H;
-    const ctx = canvas.getContext('2d');
-    const K = W / 8192;
-
-    // Vertical gradient: zenith (top) dark navy/indigo, violet horizon band at v=0.5.
-    const grad = ctx.createLinearGradient(0, 0, 0, H);
-    grad.addColorStop(0.0, '#03050f');
-    grad.addColorStop(0.30, '#060a1c');
-    grad.addColorStop(0.44, '#0e1530');
-    grad.addColorStop(0.5, '#1e1d44');    // horizon violet band
-    grad.addColorStop(0.60, '#0d1428');
-    grad.addColorStop(1.0, '#04060f');
-    ctx.fillStyle = grad;
-    ctx.fillRect(0, 0, W, H);
-
-    // Fine vertical noise / dither to avoid banding
-    for (let i = 0; i < 900; i++) {
-      const x = Math.random() * W;
-      const y = Math.random() * H * 0.62;
-      ctx.fillStyle = `rgba(${Math.random() > 0.5 ? '140,160,215' : '90,110,165'}, ${0.02 + Math.random() * 0.03})`;
-      ctx.fillRect(x, y, 2, 2);
-    }
-
-    // Milky Way: dense, thin, slightly clumpy band along a diagonal arc.
-    const mw = { x: W * 0.5, y: H * 0.30, rot: -0.38 };
-    ctx.save();
-    ctx.translate(mw.x, mw.y);
-    ctx.rotate(mw.rot);
-    // dense tiny points along the band, denser toward the galactic core
-    for (let i = 0; i < 2200; i++) {
-      const t = Math.random();
-      const x = (t - 0.5) * W * 0.86;
-      const spread = (36 + Math.sin(t * 3.1) * 28 + Math.random() * 48) * K;
-      const y = Math.sin(t * 7.0) * 90 * K + (Math.random() - 0.5) * 2 * spread;
-      const core = 1 - Math.abs(t - 0.58) / 0.42;
-      const a = (0.06 + core * 0.34) * (0.5 + Math.random() * 0.5);
-      const r = (2.0 + core * 5.2 + Math.random() * 2.4) * K;
-      const col = ['#cfd6ee', '#e8d9cf', '#c4d4f0'][(Math.random() * 3) | 0];
-      ctx.globalAlpha = a;
-      ctx.fillStyle = col;
-      ctx.beginPath();
-      ctx.arc(x, y, r, 0, Math.PI * 2);
-      ctx.fill();
-    }
-    // clumpy bright core near t≈0.5
-    for (let i = 0; i < 60; i++) {
-      const x = W * 0.86 * (0.42 + Math.random() * 0.3 - 0.21);
-      const y = (Math.random() - 0.5) * 110 * K;
-      const r = (8 + Math.random() * 24) * K;
-      const a = 0.05 + Math.random() * 0.12;
-      const g = ctx.createRadialGradient(x, y, 0, x, y, r);
-      g.addColorStop(0, `rgba(205,215,240,${a})`);
-      g.addColorStop(1, 'rgba(205,215,240,0)');
-      ctx.globalAlpha = 1;
-      ctx.fillStyle = g;
-      ctx.beginPath(); ctx.arc(x, y, r, 0, Math.PI * 2); ctx.fill();
-    }
-    ctx.restore();
-    ctx.globalAlpha = 1;
-
-    // Soft nebula-ish patches: 8 richer, with slightly stronger edges.
-    const nebulae = [
-      { x: 0.14, y: 0.26, r: 65, color: 'rgba(150, 90, 170, 0.22)' },
-      { x: 0.38, y: 0.55, r: 55, color: 'rgba(90, 145, 175, 0.18)' },
-      { x: 0.68, y: 0.20, r: 70, color: 'rgba(185, 100, 150, 0.17)' },
-      { x: 0.82, y: 0.48, r: 50, color: 'rgba(110, 95, 185, 0.16)' },
-      { x: 0.28, y: 0.36, r: 40, color: 'rgba(130, 160, 190, 0.13)' },
-      { x: 0.52, y: 0.70, r: 38, color: 'rgba(150, 110, 160, 0.11)' },
-      { x: 0.90, y: 0.34, r: 48, color: 'rgba(80, 140, 150, 0.13)' },
-      { x: 0.43, y: 0.17, r: 38, color: 'rgba(170, 130, 150, 0.12)' },
-    ];
-    for (const nb of nebulae) {
-      const cx = nb.x * W, cy = nb.y * H;
-      const g = ctx.createRadialGradient(cx, cy, 0, cx, cy, nb.r);
-      g.addColorStop(0, nb.color);
-      g.addColorStop(0.6, nb.color.replace(/0\.[0-9]+/, '0.05'));
-      g.addColorStop(1, 'rgba(0,0,0,0)');
-      ctx.fillStyle = g;
-      ctx.beginPath(); ctx.arc(cx, cy, nb.r, 0, Math.PI * 2); ctx.fill();
-    }
-
-    // Star field: ~1800 stars, faint/medium/bright, white/warm/pale blue.
-    const starColors = ['#ffffff', '#ffe9c8', '#cfe0ff', '#ffffff', '#ffe9c8', '#cfe0ff', '#ffd9a0', '#ffffff', '#cfe0ff', '#ffe9c8'];
-    for (let i = 0; i < 1800; i++) {
-      const u = Math.random();
-      const v = Math.pow(Math.random(), 0.7);
-      const x = u * W;
-      const y = H - v * H;
-      if (y > H * 0.64) continue;      // keep below-horizon dark
-      const mag = Math.random();
-      const r = (mag > 0.88 ? 5.2 : mag > 0.55 ? 3.2 : 2.0) * K;
-      const a = mag > 0.88 ? 0.95 : mag > 0.55 ? 0.65 : 0.35;
-      const col = starColors[(Math.random() * starColors.length) | 0];
-      ctx.globalAlpha = a;
-      ctx.fillStyle = col;
-      // Wrap near-edge stars so the RepeatWrapping seam doesn't cut them off.
-      for (const dx of [0, -W, W]) {
-        if (x + dx < -r || x + dx > W + r) continue;
-        ctx.beginPath();
-        ctx.arc(x + dx, y, r, 0, Math.PI * 2);
-        ctx.fill();
-      }
-    }
-    // Bright sparkle stars with faint halo
-    for (let i = 0; i < 60; i++) {
-      const x = Math.random() * W;
-      const y = Math.random() * H * 0.55;
-      const haloR = (24 + Math.random() * 28) * K;
-      // Wrap edge-crossing halos so the seam stays seamless.
-      for (const dx of [0, -W, W]) {
-        if (x + dx < -haloR || x + dx > W + haloR) continue;
-        const g = ctx.createRadialGradient(x + dx, y, 0, x + dx, y, haloR);
-        g.addColorStop(0, 'rgba(255, 240, 215, 0.5)');
-        g.addColorStop(0.4, 'rgba(220, 230, 255, 0.18)');
-        g.addColorStop(1, 'rgba(220, 230, 255, 0)');
-        ctx.globalAlpha = 1;
-        ctx.fillStyle = g;
-        ctx.beginPath(); ctx.arc(x + dx, y, haloR, 0, Math.PI * 2); ctx.fill();
-        ctx.fillStyle = '#fff6e8';
-        ctx.globalAlpha = 0.9;
-        ctx.beginPath(); ctx.arc(x + dx, y, 3.8 * K, 0, Math.PI * 2); ctx.fill();
-      }
-    }
-    ctx.globalAlpha = 1;
-
-    this._drawPolaris(ctx, W, H);
-
-    const tex = new THREE.CanvasTexture(canvas);
-    tex.colorSpace = THREE.SRGBColorSpace;
-    tex.wrapS = THREE.RepeatWrapping;
-    tex.wrapT = THREE.ClampToEdgeWrapping;
-    tex.anisotropy = 8;
-    return tex;
-  }
   _makeNightDome() {
     const geo = new THREE.SphereGeometry(780, 64, 48);
-    const mat = new THREE.MeshBasicMaterial({ map: this.nightTex, side: THREE.BackSide, depthWrite: false, transparent: true, opacity: 0, fog: false });
+    const mat = makeNightSkyMaterial(this.shared, { opacity: 0.0 });
     const mesh = new THREE.Mesh(geo, mat);
     mesh.renderOrder = 9;
     mesh.frustumCulled = false;
@@ -392,7 +391,7 @@ export class Sky {
 
   _makeDayDome() {
     const geo = new THREE.SphereGeometry(780, 64, 48);
-    const mat = new THREE.MeshBasicMaterial({ map: this.dayTex, side: THREE.BackSide, depthWrite: false, transparent: true, opacity: 0, fog: false });
+    const mat = makeDaySkyMaterial(this.shared, { opacity: 0.16 });
     const mesh = new THREE.Mesh(geo, mat);
     mesh.renderOrder = 9;
     mesh.frustumCulled = false;
@@ -478,14 +477,18 @@ export class Sky {
     u.uSunDir.value.copy(sunDir);
     u.uGlow.value = pal.glow * visibility;
     u.uGlowSpread.value = THREE.MathUtils.lerp(0.9, 2.2, 1 - Math.min(Math.abs(elev) / 25, 1));
+    u.uOpacity.value = visibility;   // let the gradient dome fade out as night sets in
+    this.dome.visible = visibility > 0.001;
 
     // Night sky dome fades in as the sun sinks below the horizon.
-    this.nightDome.material.opacity = nightFactor;
+    this._lastNightFactor = nightFactor;
+    this.nightDome.material.uniforms.uOpacity.value = nightFactor;
     this.nightDome.visible = nightFactor > 0.001;
+    if (this.shootingStars) this.shootingStars.setActive(nightFactor > 0.35);
 
-    // Only Polaris + the five accretion discs stay faintly visible by day.
-    this.dayDome.material.opacity = Math.max(nightFactor, 0.16);
-    this.dayDome.visible = true;
+    // Only Polaris stays faintly visible by day (night dome handles it at night).
+    this.dayDome.material.uniforms.uOpacity.value = visibility * 0.16;
+    this.dayDome.visible = visibility > 0.001;
     const eyeVis = Math.max(nightFactor, 0.22);
     for (const eye of this.eyes) {
       const open = eye.blinkOpen ?? 1;
@@ -571,6 +574,9 @@ export class Sky {
       day,
     }, dt);
     this.moon.color.copy(new THREE.Color(0x9fb8e0).lerp(new THREE.Color(0xb9cee4), phase * 0.5));
+
+    // Bright stars pulse during the lightning flash (shared uFlash).
+    this.nightDome.material.uniforms.uStarBoost.value = this.shared.uFlash.value;
 
     // Ambient night boost from the moon (blue tint)
     const moonAmb = phase * moonVisibility * 0.30;
@@ -685,6 +691,11 @@ export class Sky {
     this._timeOfDay = settings.timeOfDay;
     this._apply(settings, dt);
     if (dt > 0) {
+      if (this.shootingStars && this._lastNightFactor > 0.35) {
+        const renderer = ctx.renderer;
+        const height = renderer?.domElement?.height ?? 1;
+        this.shootingStars.update(dt, this.camera?.position ?? null, this._lastNightFactor, height);
+      }
       for (const eye of this.eyes) {
         if (eye.blinkT < 0) {
           eye.timer -= dt;
