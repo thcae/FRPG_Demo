@@ -27,8 +27,8 @@ function puffNoise(x, y, z, seed) {
   return n * 0.65 + m * 0.35;
 }
 
-function displacedGeometry(rnd, seed, detail = 11) {
-  const geom = new THREE.SphereGeometry(1, detail, Math.max(6, Math.round(detail * 0.72)));
+function displacedGeometry(rnd, seed, detail = 26) {
+  const geom = new THREE.SphereGeometry(1, detail, Math.max(10, Math.round(detail * 0.78)));
   const pos = geom.attributes.position;
   const nrm = geom.attributes.normal;
   for (let i = 0; i < pos.count; i++) {

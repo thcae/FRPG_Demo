@@ -381,7 +381,7 @@ export class Sky {
   }
 
   _makeNightDome() {
-    const geo = new THREE.SphereGeometry(780, 64, 48);
+    const geo = new THREE.SphereGeometry(780, 96, 64);
     const mat = makeNightSkyMaterial(this.shared, { opacity: 0.0 });
     const mesh = new THREE.Mesh(geo, mat);
     mesh.renderOrder = 9;
@@ -390,7 +390,7 @@ export class Sky {
   }
 
   _makeDayDome() {
-    const geo = new THREE.SphereGeometry(780, 64, 48);
+    const geo = new THREE.SphereGeometry(780, 96, 64);
     const mat = makeDaySkyMaterial(this.shared, { opacity: 0.16 });
     const mesh = new THREE.Mesh(geo, mat);
     mesh.renderOrder = 9;
@@ -399,7 +399,7 @@ export class Sky {
   }
 
   _makeDome() {
-    const geo = new THREE.SphereGeometry(780, 32, 24);
+    const geo = new THREE.SphereGeometry(780, 96, 64);
     const mat = makeDomeMaterial(this.shared);
     const mesh = new THREE.Mesh(geo, mat);
     mesh.renderOrder = 9;

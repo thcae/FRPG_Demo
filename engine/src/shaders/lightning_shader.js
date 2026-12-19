@@ -13,8 +13,10 @@ import { makeMaterial } from './library.js';
 const VERT = /* glsl */`
   varying vec2 vUv;
   void main() {
-    // PlaneGeometry sits at y in [-0.5, 0.5]: map y so 0 = top (cloud), 1 = ground
-    vUv = vec2(position.x + 0.5, position.y + 0.5);
+    // PlaneGeometry's built-in UV spans 0..1 across the width and height
+    // (uv.y = 0 at the bottom / ground, 1 at the top / cloud). Re-map so
+    // 0 = top (cloud), 1 = ground.
+    vUv = vec2(uv.x, 1.0 - uv.y);
     vec4 mv = modelViewMatrix * vec4(position, 1.0);
     gl_Position = projectionMatrix * mv;
   }
