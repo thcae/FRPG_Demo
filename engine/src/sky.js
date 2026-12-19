@@ -3,6 +3,8 @@ import { makeSharedLighting } from './shaders/library.js';
 import { makeGlowMaterial, makeDiscMaterial, makeDomeMaterial } from './shaders/sky_shader.js';
 import { Lighting } from './shaders/lighting.js';
 import { makeShaft, updateShaftCone, updateShaftMaterial } from './shaders/shafts.js';
+import { makeEyeMaterial, updateEyeMaterial } from './shaders/eye_shader.js';
+import { addEmitter } from './particles.js';
 
 // Sky dome, sun disc, sun glow and global lighting.
 // Gradient palette keyframes keyed on sun elevation (degrees) so the sky
@@ -90,34 +92,91 @@ export class Sky {
     this.nightDome = this._makeNightDome();
     scene.add(this.nightDome);
 
-    // Day-only faint dome: Polaris only; the five eyes are sprites.
+    // Day-only faint dome: Polaris only; the five eyes are shader billboards.
     this.dayTex = this._makeDayTexture();
     this.dayDome = this._makeDayDome();
     scene.add(this.dayDome);
 
-    // Five full-color eye sprites in the sky (replacing the old beige discs).
-    // The middle eye is the most vivid; each eye has its own hue.
+    // Five mana-god eyes in the sky (custom shader discs + ambient sparks).
+    // Canonical mana colors: fire, frost, arcane, nature, holy.
+    // The middle (arcane) eye is the most vivid; each eye gets a shaft.
     this.eyes = [];
     const eyeSpecs = [
-      { az: 0.00, el: 0.62, r: 92,  color: '#ffb02e' },
-      { az: 1.25, el: 0.74, r: 68,  color: '#2dd4bf' },
-      { az: 2.50, el: 0.58, r: 110, color: '#a78bfa' },
-      { az: 3.75, el: 0.70, r: 62,  color: '#fb7185' },
-      { az: 4.75, el: 0.60, r: 84,  color: '#4ade80' },
+      { az: 0.00, el: 0.62, r: 92,  color: '#ff5a1f', halo: '#ffb64a', pupil: '#1c0a04' },
+      { az: 1.25, el: 0.74, r: 68,  color: '#4db8ff', halo: '#a5e2ff', pupil: '#040e1c' },
+      { az: 2.50, el: 0.58, r: 110, color: '#b06ee0', halo: '#e0b3ff', pupil: '#100426' },
+      { az: 3.75, el: 0.70, r: 62,  color: '#3ee06a', halo: '#a6ff8a', pupil: '#04140a' },
+      { az: 4.75, el: 0.60, r: 84,  color: '#ffd34d', halo: '#ffe98f', pupil: '#140e02' },
     ];
+    this.eyeShafts = [];
     for (const spec of eyeSpecs) {
-      const tex = this._makeEyeTexture(spec.color);
-      const mat = new THREE.SpriteMaterial({ map: tex, transparent: true, depthWrite: false, depthTest: true, opacity: 1, blending: THREE.NormalBlending, fog: false });
-      const sprite = new THREE.Sprite(mat);
-      sprite.scale.set(spec.r, spec.r, 1);
-      sprite.renderOrder = 11;
-      sprite.frustumCulled = false;
       const dir = new THREE.Vector3(Math.cos(spec.el) * Math.cos(spec.az), Math.sin(spec.el), Math.cos(spec.el) * Math.sin(spec.az)).normalize();
-      sprite.position.copy(dir).multiplyScalar(735);
-      scene.add(sprite);
-      this.eyes.push({ sprite, baseScale: spec.r, timer: 6 + Math.random() * 10, blinkT: -1, blinkDur: 0.25 });
+      const pos = dir.clone().multiplyScalar(735);
+      // custom shader eye disc (billboard plane)
+      const eyeGeo = new THREE.PlaneGeometry(1, 1);
+      const eyeMat = makeEyeMaterial(this.shared, { tint: spec.color, pupil: spec.pupil });
+      const eyeMesh = new THREE.Mesh(eyeGeo, eyeMat);
+      eyeMesh.scale.set(spec.r, spec.r, 1);
+      eyeMesh.position.copy(pos);
+      eyeMesh.renderOrder = 11;
+      eyeMesh.frustumCulled = false;
+      scene.add(eyeMesh);
+      // mana glow billboard behind the eye (bright halo, additive)
+      const gGeo = new THREE.PlaneGeometry(1, 1);
+      const gMat = makeGlowMaterial(this.shared, { coreSize: 0.62, haloIntensity: 1.2 });
+      gMat.uniforms.uCoreColor.value.copy(new THREE.Color(spec.halo));
+      gMat.uniforms.uHaloColor.value.copy(new THREE.Color(spec.halo));
+      const glowMesh = new THREE.Mesh(gGeo, gMat);
+      glowMesh.position.copy(pos);
+      glowMesh.scale.set(spec.r * 1.5, spec.r * 1.5, 1);
+      glowMesh.renderOrder = 10;
+      glowMesh.frustumCulled = false;
+      scene.add(glowMesh);
+      // ambient spark emitter at the eye position (CPU-integrated, additive)
+      const sparkSpec = {
+        id: `eye-sparks-${spec.az.toFixed(2)}`,
+        position: pos.clone(),
+        rate: 34,
+        lifetime: [1.4, 2.6],
+        size: [7.0, 16.0],
+        alpha: 0.55,
+        colorStart: spec.color,
+        colorEnd: spec.halo,
+        gravity: -0.35,          // drift upward through the sky
+        drag: 0.35,
+        spread: 0.0,
+        spreadX: spec.r * 1.35,
+        spreadY: spec.r * 1.05,
+        spreadZ: spec.r * 1.35,
+        speed: 0.55,
+        direction: new THREE.Vector3(0, 1, 0),
+        sizeGrowth: 0.6,
+        blending: THREE.AdditiveBlending,
+        renderOrder: 11.6,
+        maxParticles: 160,
+      };
+      const sparks = addEmitter(sparkSpec);
+      // per-eye mana shaft (tapered beam cone, ~70% sun-shaft intensity)
+      const shaft = makeShaft(this.shared, { tint: spec.color, glow: spec.halo, height: 380, baseRadius: 55 });
+      shaft.visible = false;
+      scene.add(shaft);
+      this.eyes.push({
+        mesh: eyeMesh,
+        glow: glowMesh,
+        dir: dir.clone(),
+        shaft,
+        sparks,
+        baseScale: spec.r,
+        color: new THREE.Color(spec.color),
+        haloColor: new THREE.Color(spec.halo),
+        pupilColor: new THREE.Color(spec.pupil),
+        timer: 6 + Math.random() * 10,
+        blinkT: -1,
+        blinkDur: 0.18,
+        blinkOpen: 1,
+      });
+      this.eyeShafts.push(shaft);
     }
-    this._eyeBlinkTime = 0;
 
     this.fogColor = new THREE.Color(0x87b5cf);
     this.background = new THREE.Color(0x7fb2d9);
@@ -147,7 +206,7 @@ export class Sky {
     ctx.stroke();
   }
 
-  // Day texture: transparent background, only Polaris; the five eyes are sprites.
+  // Day texture: transparent background, only Polaris; the five eyes are shader billboards.
   _makeDayTexture() {
     const W = 4096, H = 2048;
     const canvas = document.createElement('canvas');
@@ -164,72 +223,23 @@ export class Sky {
   }
 
 
-  // Draw a full-color eye: colored sclera ellipse + star pupil.
-  _makeEyeTexture(color) {
-    const size = 256;
-    const canvas = document.createElement('canvas');
-    canvas.width = canvas.height = size;
-    const ctx = canvas.getContext('2d');
-    const cx = size / 2, cy = size / 2;
-    // outer glow
-    const glow = ctx.createRadialGradient(cx, cy, 0, cx, cy, size / 2);
-    glow.addColorStop(0, color + '55');
-    glow.addColorStop(0.55, color + '22');
-    glow.addColorStop(1, color + '00');
-    ctx.fillStyle = glow;
-    ctx.fillRect(0, 0, size, size);
-    // sclera ellipse (full color)
-    ctx.save();
-    ctx.translate(cx, cy);
-    ctx.rotate(-0.18);
-    ctx.beginPath();
-    ctx.ellipse(0, 0, size * 0.40, size * 0.28, 0, 0, Math.PI * 2);
-    ctx.fillStyle = color;
-    ctx.fill();
-    ctx.lineWidth = size * 0.05;
-    ctx.strokeStyle = 'rgba(24, 20, 28, 0.85)';
-    ctx.stroke();
-    // faint highlight band
-    ctx.beginPath();
-    ctx.ellipse(0, -size * 0.08, size * 0.30, size * 0.10, 0, 0, Math.PI * 2);
-    ctx.fillStyle = 'rgba(255, 255, 255, 0.18)';
-    ctx.fill();
-    ctx.restore();
-    // star pupil (dark, four-point sparkle)
-    ctx.save();
-    ctx.translate(cx, cy);
-    ctx.beginPath();
-    const rays = 4, inner = size * 0.055, outer = size * 0.20;
-    for (let i = 0; i < rays * 2; i++) {
-      const r = i % 2 === 0 ? outer : inner;
-      const a = (i / (rays * 2)) * Math.PI * 2 - Math.PI / 2;
-      const px = Math.cos(a) * r, py = Math.sin(a) * r;
-      if (i === 0) ctx.moveTo(px, py); else ctx.lineTo(px, py);
-    }
-    ctx.closePath();
-    const starGrad = ctx.createRadialGradient(0, 0, 0, 0, 0, outer);
-    starGrad.addColorStop(0, 'rgba(12, 10, 22, 0.98)');
-    starGrad.addColorStop(0.8, 'rgba(12, 10, 22, 0.9)');
-    starGrad.addColorStop(1, 'rgba(20, 16, 30, 0.75)');
-    ctx.fillStyle = starGrad;
-    ctx.fill();
-    ctx.strokeStyle = color;
-    ctx.lineWidth = 3;
-    ctx.stroke();
-    // tiny bright tip
-    ctx.fillStyle = '#fff';
-    ctx.beginPath(); ctx.arc(0, 0, size * 0.035, 0, Math.PI * 2); ctx.fill();
-    ctx.restore();
-    const tex = new THREE.CanvasTexture(canvas);
-    tex.colorSpace = THREE.SRGBColorSpace;
-    return tex;
-  }
-
-  // Blink animation for one eye (0 = open, 1 = closed).
+  // Blink animation for one eye: natural eyelid motion.
+  // Snap shut quickly, brief hold closed, then slow release.
+  // Returns open (0 = fully closed, 1 = fully open).
   _blink(eye, progress) {
-    const open = 1 - Math.sin(Math.min(progress, 1) * Math.PI); // 1 -> 0 -> 1
-    const s = eye.baseScale * (0.10 + 0.90 * Math.max(0, open));
-    eye.sprite.scale.set(eye.baseScale, s, 1);
+    let open;
+    if (progress < 0.30) {
+      open = 1 - progress / 0.30;                // snap shut 1.0 -> 0.0
+    } else if (progress < 0.45) {
+      open = 0;                                  // brief hold closed
+    } else {
+      open = Math.pow((progress - 0.45) / 0.55, 1.6); // slow release 0 -> 1
+    }
+    open = Math.max(0, Math.min(1, open));
+    const s = eye.baseScale * (0.08 + 0.92 * open);
+    eye.mesh.scale.set(eye.baseScale, s, 1);
+    eye.glow.scale.set(eye.baseScale * 1.5, s * 1.5, 1);
+    return open;
   }
 
   // Procedural night-sky texture: higher resolution, denser star field,
@@ -476,9 +486,32 @@ export class Sky {
     // Only Polaris + the five accretion discs stay faintly visible by day.
     this.dayDome.material.opacity = Math.max(nightFactor, 0.16);
     this.dayDome.visible = true;
+    const eyeVis = Math.max(nightFactor, 0.22);
     for (const eye of this.eyes) {
-      eye.sprite.material.opacity = Math.max(nightFactor, 0.22);
-      eye.sprite.visible = true;
+      const open = eye.blinkOpen ?? 1;
+      // eye disc (custom shader): palette refresh + billboard orientation
+      updateEyeMaterial(eye.mesh.material, { sclera: eye.color, halo: eye.haloColor, pupil: eye.pupilColor, opacity: eyeVis * (0.35 + 0.65 * open) });
+      eye.mesh.visible = true;
+      eye.glow.visible = open > 0.02;
+      eye.glow.material.uniforms.uOpacity.value = eyeVis * 0.85 * open;
+      eye.glow.material.uniforms.uCoreSize.value = 0.62 * open;
+      eye.glow.material.uniforms.uHaloIntensity.value = 1.2 * open;
+      eye.glow.material.uniforms.uCoreColor.value.copy(eye.haloColor);
+      eye.glow.material.uniforms.uHaloColor.value.copy(eye.haloColor);
+      if (this.camera) {
+        eye.mesh.quaternion.copy(this.camera.quaternion);
+        eye.glow.quaternion.copy(this.camera.quaternion);
+      }
+      // ambient sparks: fade in/out with eye visibility and blink state
+      if (eye.sparks) {
+        eye.sparks.spec.alpha = 0.55 * (0.35 + nightFactor * 0.75) * open;
+        eye.sparks.spec.rate = 34 * (0.35 + nightFactor * 0.9) * open;
+      }
+      // per-eye mana shaft (~70% of the sun/moon shaft intensity): dim with blink
+      const shaftOpacity = Math.min(1.0, eyeVis * 0.62 + 0.08) * open;
+      updateShaftCone(eye.shaft, eye.dir, 735, 735);
+      updateShaftMaterial(eye.shaft, { intensity: eyeVis * 1.05 * open, opacity: shaftOpacity, streak: 0.85 });
+      eye.shaft.visible = eyeVis > 0.02 && open > 0.02;
     }
 
     // Background (fallback behind dome / for tone)
@@ -597,12 +630,12 @@ export class Sky {
 
     // Volumetric shafts: sun (warm) and moon (blue) beams through the clouds
     const sunShaftOpacity = visibility * (0.55 + pal.glow * 0.65);
-    updateShaftCone(this.sunShaft, sunDir, 210, 210);
+    updateShaftCone(this.sunShaft, sunDir, 735, 735);
     updateShaftMaterial(this.sunShaft, { intensity: visibility * 1.5, opacity: Math.min(1.0, sunShaftOpacity + 0.15), streak: 0.95 });
     this.sunShaft.visible = visibility > 0.02;
 
     const moonShaftOpacity = moonVisibility * (0.45 + phase * 0.55);
-    updateShaftCone(this.moonShaft, moonDir, 210, 210);
+    updateShaftCone(this.moonShaft, moonDir, 735, 735);
     updateShaftMaterial(this.moonShaft, { intensity: moonVisibility * 1.35, opacity: Math.min(1.0, moonShaftOpacity + 0.2), streak: 0.85 });
     this.moonShaft.visible = moonVisibility > 0.02 && moonElev > -2;
   }
@@ -652,15 +685,25 @@ export class Sky {
     this._timeOfDay = settings.timeOfDay;
     this._apply(settings, dt);
     if (dt > 0) {
-      this._eyeBlinkTime += dt;
       for (const eye of this.eyes) {
         if (eye.blinkT < 0) {
           eye.timer -= dt;
           if (eye.timer <= 0) { eye.blinkT = 0; eye.timer = 8 + Math.random() * 14; }
+          eye.blinkOpen = 1;
+          eye.mesh.material.uniforms.uFlicker.value = 0;
         } else {
           eye.blinkT += dt;
-          if (eye.blinkT >= eye.blinkDur) { eye.blinkT = -1; eye.sprite.scale.y = eye.baseScale; }
-          else this._blink(eye, eye.blinkT / eye.blinkDur);
+          if (eye.blinkT >= eye.blinkDur) {
+            eye.blinkT = -1;
+            eye.blinkOpen = 1;
+            eye.mesh.scale.y = eye.baseScale;
+            eye.glow.scale.y = eye.baseScale * 1.5;
+            eye.mesh.material.uniforms.uFlicker.value = 0;
+          } else {
+            const open = this._blink(eye, eye.blinkT / eye.blinkDur);
+            eye.blinkOpen = open;
+            eye.mesh.material.uniforms.uFlicker.value = 1 - open; // 0 open -> 1 closed
+          }
         }
       }
     }

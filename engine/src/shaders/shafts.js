@@ -71,9 +71,9 @@ function makeShaftMaterial(shared, { tint = 0xffe0a8, glow = 0xffe0a8 } = {}) {
     `,
     transparent: true,
     depthWrite: false,
-    side: THREE.DoubleSide,
+    side: THREE.FrontSide,
     blending: THREE.AdditiveBlending,
-    renderOrder: 12.4,
+    renderOrder: 9.5,
   });
 }
 
@@ -100,7 +100,7 @@ export function makeShaft(shared, { tint, glow, height = 400, baseRadius = 110 }
   const geo = makeShaftCone();
   const mat = makeShaftMaterial(shared, { tint, glow });
   const mesh = new THREE.Mesh(geo, mat);
-  mesh.renderOrder = 12.4;
+  mesh.renderOrder = 9.5;
   mesh.frustumCulled = false;
   mesh.visible = false;
   mesh.userData = { height, baseRadius, mat };
@@ -110,7 +110,7 @@ export function makeShaft(shared, { tint, glow, height = 400, baseRadius = 110 }
 /* Position/orient one shaft: apex at `apexDistance` along the lightDir,
    base reaching the ground plane. `prog` = 1 - (height/apexDistance) style
    handled in the shader via vLocal. */
-export function updateShaftCone(mesh, lightDir, apexDistance = 420, height = 420) {
+export function updateShaftCone(mesh, lightDir, apexDistance = 735, height = 735) {
   if (!mesh) return;
   const u = mesh.userData;
   const dir = lightDir.clone().normalize(); // ground -> sun/moon
