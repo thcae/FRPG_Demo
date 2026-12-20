@@ -53,8 +53,8 @@ export function makeDaySkyMaterial(shared, { opacity = 0.16 } = {}) {
         // fade glint near the sun and moon (same occlusion as night)
         float cosS = dot(dir, normalize(uSunDir));
         float cosM = dot(dir, normalize(uMoonDir));
-        float occ = (1.0 - smoothstep(0.66, 0.86, cosS))
-                  * (1.0 - smoothstep(0.72, 0.92, cosM));
+        float occ = (1.0 - smoothstep(0.95, 0.99, cosS))
+                  * (1.0 - smoothstep(0.95, 0.99, cosM));
         polaris *= occ;
 
         // horizon fade: keep Polaris in the upper sky

@@ -71,8 +71,8 @@ export function makeNightSkyMaterial(shared, { opacity = 1.0 } = {}) {
         // ---- sun/moon occlusion: stars vanish near the sun and moon ----
         float cosS = dot(dir, normalize(uSunDir));
         float cosM = dot(dir, normalize(uMoonDir));
-        float occ = (1.0 - smoothstep(0.66, 0.86, cosS))
-                  * (1.0 - smoothstep(0.72, 0.92, cosM));
+        float occ = (1.0 - smoothstep(0.95, 0.99, cosS))
+                  * (1.0 - smoothstep(0.95, 0.99, cosM));
         float horizFade = smoothstep(-0.02, 0.22, h);
 
         // ---- starfield: two magnitude tiers, fine cell grid ----
