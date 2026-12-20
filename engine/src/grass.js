@@ -167,7 +167,7 @@ function makeGrassMaterial(shared) {
         // sun-warm tint on the bright tip
         lit += uSunColor * sun * 0.20 * smoothstep(0.55, 1.0, vHeight);
         // lightning pulse through the blades
-        lit += uSunColor * uFlash * 0.50;
+        lit += vec3(1.0, 0.97, 0.82) * uFlash * 0.55;
 
         // alpha fade at the root so the blade foot softens against the ground
         float rootFade = smoothstep(0.0, 0.12, vHeight);
