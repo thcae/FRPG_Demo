@@ -245,6 +245,8 @@ export function loadGrass() {
     mesh.name = v.name;
     mesh.frustumCulled = false;
     mesh.renderOrder = 2;
+    mesh.castShadow = true;
+    mesh.receiveShadow = true;
     ctx.scene.add(mesh);
   }
 

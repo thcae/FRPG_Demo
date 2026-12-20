@@ -1,0 +1,49 @@
+{
+  "textures": [
+    {
+      "name": "stone_tile",
+      "label": "Stone Tile",
+      "file": "stone_tile.png"
+    },
+    {
+      "name": "grey",
+      "label": "Grey",
+      "file": "grey.png"
+    },
+    {
+      "name": "stone",
+      "label": "Stone",
+      "file": "stone.png"
+    },
+    {
+      "name": "dirt",
+      "label": "Dirt",
+      "file": "dirt.png"
+    },
+    {
+      "name": "wood",
+      "label": "Wood",
+      "file": "wood.png"
+    },
+    {
+      "name": "wood_planks",
+      "label": "Wood Planks",
+      "file": "wood_planks.png"
+    },
+    {
+      "name": "bark_oak",
+      "label": "Bark Oak",
+      "file": "bark_oak.png"
+    },
+    {
+      "name": "bark_fir",
+      "label": "Bark Fir",
+      "file": "bark_fir.png"
+    },
+    {
+      "name": "cloth",
+      "label": "Cloth",
+      "file": "cloth.png"
+    }
+  ]
+}

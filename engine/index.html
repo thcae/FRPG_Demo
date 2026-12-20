@@ -157,7 +157,7 @@
               overflow:hidden; padding:4px; text-align:center; }
   .inv-cell.filled { border-color:rgba(232,223,200,.5); background:rgba(26,22,36,.85); }
   .inv-cell .glyph { font-size:22px; color:#e8dfc8; }
-  .inv-cell .name { font-size:9px; color:#c9b78e; line-height:1.2; margin-top:2px; max-width:100%; overflow:hidden; }
+  .inv-cell .name { font-size:9px; color:#c9b78e; line-height:1.2; margin-top:2px; max-width:100%; }
   .inv-cell.drop-hover { border-color:#9fd8a0; box-shadow:0 0 0 2px rgba(159,216,160,.4); }
   .inv-pages-row { display:flex; justify-content:space-between; margin-top:8px; }
   .inv-page { cursor:pointer; width:34px; height:26px; background:transparent; color:#c9b78e;
@@ -166,7 +166,7 @@
   .inv-page.active { background:rgba(243,217,140,.18); border-color:#f3d98c; color:#f3d98c; }
 
   /* ---- entity labels (level + HP bar) ---- */
-  #labels { position:fixed; inset:0; pointer-events:none; z-index:4; overflow:hidden; }
+  #labels { position:fixed; inset:0; pointer-events:none; z-index:4; }
   .entity-label { position:absolute; transform:translate(-50%,-100%); pointer-events:none;
                   user-select:none; text-align:center; display:none; }
   .entity-label .el-lvl { font:10px monospace; color:#f3d98c; text-shadow:0 1px 3px #000;
@@ -403,11 +403,15 @@
   #map-select .map-hint { color:#c9b78e; font-size:12px; margin-top:18px; letter-spacing:.05em; }
 
   /* ---- map-editor overlay ---- */
-  #editor-overlay { position:fixed; top:16px; left:50%; transform:translateX(-50%); z-index:25;
+  #editor-overlay { position:fixed; bottom:16px; left:50%; transform:translateX(-50%); z-index:25;
       display:none; pointer-events:none; user-select:none; text-align:center;
       color:#f3d98c; background:rgba(10,12,18,.65); border:1px solid rgba(243,217,140,.45);
       border-radius:10px; padding:10px 22px; font:13px Georgia, serif; letter-spacing:.10em;
       text-shadow:0 1px 4px #000; max-width:70vw; }
+  /* map editor: hide the player in-game UI (hotbar + bars, inventory button) */
+  body.editor #hotbar, body.editor #hotbar-label, body.editor #hp-bar,
+  body.editor #xp-bar, body.editor #mana-bar, body.editor #stamina-bar,
+  body.editor #inv-button { display:none; }
   #editor-overlay.show { display:block; }
   #editor-overlay .editor-hint { color:#c9b78e; font-size:11px; margin-top:4px; letter-spacing:.06em; }
   #editor-overlay .editor-actions { display:flex; gap:8px; justify-content:center; margin-top:8px; pointer-events:auto; }
@@ -415,6 +419,71 @@
       border:1px solid rgba(243,217,140,.55); border-radius:6px; padding:6px 14px;
       font-family:Georgia, serif; font-size:13px; letter-spacing:.06em; }
   #editor-overlay .editor-btn:hover { background:rgba(243,217,140,.3); }
+
+  /* ---- geometry preview: 3 ortho viewport strips ---- */
+  #geo-viewports { position:fixed; inset:0; z-index:20; display:none; pointer-events:none; user-select:none; }
+  #geo-viewports.show { display:flex; }
+  #geo-viewports .geo-strip { flex:1; position:relative; height:100%; border:0 solid transparent; border-right:2px solid rgba(243,217,140,.35); box-shadow:none; }
+  #geo-viewports .geo-strip:last-child { border-right:none; }
+  #geo-viewports .geo-label { position:absolute; top:10px; left:10px; display:flex; align-items:center; gap:6px;
+      background:rgba(10,12,18,.72); border:1px solid rgba(232,223,200,.4); border-radius:8px;
+      color:#e8dfc8; font-size:13px; font-family:Georgia, serif; letter-spacing:.08em; padding:5px 12px;
+      pointer-events:auto; cursor:pointer; user-select:none; text-shadow:0 1px 3px #000; z-index:2; }
+  #geo-viewports .geo-label .geo-tag { font:10px monospace; letter-spacing:.06em; color:#c9b78e; }
+  #geo-viewports .geo-label .geo-arrow { color:#f3d98c; font-size:11px; }
+  #geo-viewports .geo-dropdown { position:absolute; top:46px; left:10px; z-index:3; display:none; min-width:150px;
+      background:rgba(14,16,24,.96); border:1px solid rgba(243,217,140,.5); border-radius:8px;
+      padding:8px; color:#e8dfc8; font-size:12px; box-shadow:0 8px 22px rgba(0,0,0,.6); pointer-events:auto; }
+  #geo-viewports .geo-dropdown.show { display:block; }
+  #geo-viewports .geo-dropdown .geo-sec { color:#c9b78e; font-size:10px; letter-spacing:.08em; text-transform:uppercase; margin:6px 0 3px; }
+  #geo-viewports .geo-dropdown .geo-item { display:flex; align-items:center; gap:7px; width:100%; cursor:pointer;
+      background:transparent; border:none; color:#e8dfc8; text-align:left; padding:4px 6px; border-radius:5px;
+      font-family:Georgia, serif; font-size:12px; }
+  #geo-viewports .geo-dropdown .geo-item:hover { background:rgba(243,217,140,.16); color:#f3d98c; }
+  #geo-viewports .geo-dropdown .geo-item .swatch { width:12px; height:12px; border-radius:50%; display:inline-block; border:1px solid rgba(255,255,255,.25); }
+  #geo-viewports .geo-dropdown .geo-item.active { color:#f3d98c; }
+
+  #geo-viewports .geo-grid-btn { position:absolute; top:10px; right:10px; pointer-events:auto; cursor:pointer;
+      background:rgba(10,12,18,.72); border:1px solid rgba(232,223,200,.4); border-radius:8px;
+      color:#e8dfc8; font:16px Georgia, serif; padding:5px 8px; user-select:none;
+      z-index:2; text-shadow:0 1px 3px #000; }
+  #geo-viewports .geo-scale-btn { position:absolute; top:10px; right:44px; pointer-events:auto; cursor:pointer;
+      background:rgba(10,12,18,.72); border:1px solid rgba(232,223,200,.4); border-radius:8px;
+      color:#e8dfc8; font:11px monospace; padding:5px 8px; user-select:none; z-index:2; text-shadow:0 1px 3px #000; }
+  #geo-viewports .geo-snap-btn { position:absolute; top:10px; right:78px; pointer-events:auto; cursor:pointer;
+      background:rgba(10,12,18,.72); border:1px solid rgba(232,223,200,.4); border-radius:8px;
+      color:#e8dfc8; font:15px Georgia, serif; padding:5px 8px; user-select:none;
+      z-index:2; text-shadow:0 1px 3px #000; }
+  #geo-viewports .geo-snap-btn:hover { background:rgba(243,217,140,.25); color:#f3d98c; }
+  #geo-viewports .geo-snap-btn.active { background:rgba(243,217,140,.22); color:#f3d98c; border-color:#f3d98c; }
+
+  #geo-viewports .geo-scale-btn:hover { background:rgba(243,217,140,.25); color:#f3d98c; }
+  #geo-viewports .geo-scale-dropdown { position:absolute; top:46px; right:28px; z-index:3; display:none; min-width:86px;
+      background:rgba(14,16,24,.96); border:1px solid rgba(243,217,140,.5); border-radius:8px;
+      padding:5px; color:#e8dfc8; font-size:12px; box-shadow:0 8px 22px rgba(0,0,0,.6); pointer-events:auto; }
+  #geo-viewports .geo-scale-dropdown.show { display:block; }
+  #geo-viewports .geo-scale-dropdown .geo-scale-item { display:flex; align-items:center; gap:6px; width:100%; cursor:pointer;
+      background:transparent; border:none; color:#e8dfc8; text-align:left; padding:4px 8px; border-radius:5px;
+      font-family:monospace; font-size:11px; }
+  #geo-viewports .geo-scale-dropdown .geo-scale-item:hover { background:rgba(243,217,140,.16); color:#f3d98c; }
+  #geo-viewports .geo-scale-dropdown .geo-scale-item.active { color:#f3d98c; }
+  #geo-viewports .geo-grid-btn:hover { background:rgba(243,217,140,.25); color:#f3d98c; }
+
+  #geo-viewports .geo-texture-btn { position:absolute; top:10px; left:50%; transform:translateX(-50%); pointer-events:auto; cursor:pointer;
+      background:rgba(10,12,18,.72); border:1px solid rgba(232,223,200,.4); border-radius:8px;
+      color:#e8dfc8; font:13px Georgia, serif; letter-spacing:.06em; padding:6px 14px; user-select:none;
+      z-index:2; text-shadow:0 1px 3px #000; }
+  #geo-viewports .geo-texture-btn:hover { background:rgba(243,217,140,.25); color:#f3d98c; }
+  #geo-viewports .geo-texture-dropdown { position:absolute; top:48px; left:50%; transform:translateX(-50%); z-index:3; display:none;
+      min-width:160px; background:rgba(14,16,24,.96); border:1px solid rgba(243,217,140,.5); border-radius:8px;
+      padding:8px; color:#e8dfc8; font-size:12px; box-shadow:0 8px 22px rgba(0,0,0,.6); pointer-events:auto; }
+  #geo-viewports .geo-texture-dropdown.show { display:block; }
+  #geo-viewports .geo-texture-dropdown .geo-texture-item { display:flex; align-items:center; gap:7px; width:100%; cursor:pointer;
+      background:transparent; border:none; color:#e8dfc8; text-align:left; padding:5px 7px; border-radius:5px;
+      font-family:Georgia, serif; font-size:12px; }
+  #geo-viewports .geo-texture-dropdown .geo-texture-item:hover { background:rgba(243,217,140,.16); color:#f3d98c; }
+  #geo-viewports .geo-texture-dropdown .geo-texture-item.active { color:#f3d98c; }
+  #geo-viewports .geo-grid-btn.active { background:rgba(243,217,140,.22); color:#f3d98c; border-color:#f3d98c; }
   #editor-overlay .editor-btn.secondary { background:transparent; color:#c9b78e; border-color:rgba(232,223,200,.4); }
 
   /* ---- editor save/load modal ---- */
@@ -559,9 +628,38 @@
     <button class="editor-btn" id="editor-save-btn">💾 Save</button>
     <button class="editor-btn secondary" id="editor-load-btn">📂 Load</button>
     <button class="editor-btn" id="editor-inventory-btn">🎒 Inventory</button>
+    <button class="editor-btn" id="editor-geo-btn">📐 Geometry</button>
   </div>
 </div>
 <div id="editor-modal"></div>
+<div id="geo-viewports">
+  <button class="geo-texture-btn" id="geo-texture-btn" title="Geometry texture">Grey</button>
+  <div class="geo-texture-dropdown" id="geo-texture-dropdown"></div>
+  <div class="geo-strip" data-i="0">
+    <button class="geo-label" id="geo-label-0"><span class="geo-tag" id="geo-tag-0">FRONT · 1×</span><span class="geo-arrow">▼</span></button>
+    <div class="geo-dropdown" id="geo-dropdown-0"></div>
+    <button class="geo-scale-btn" id="geo-scale-btn-0" title="Grid scale">1×</button>
+    <div class="geo-scale-dropdown" id="geo-scale-dropdown-0"></div>
+    <button class="geo-snap-btn" id="geo-snap-btn-0" title="Snap to grid">🧲</button>
+    <button class="geo-grid-btn" id="geo-grid-btn-0" title="Toggle grid">▦</button>
+  </div>
+  <div class="geo-strip" data-i="1">
+    <button class="geo-label" id="geo-label-1"><span class="geo-tag" id="geo-tag-1">SIDE · 1×</span><span class="geo-arrow">▼</span></button>
+    <div class="geo-dropdown" id="geo-dropdown-1"></div>
+    <button class="geo-scale-btn" id="geo-scale-btn-1" title="Grid scale">1×</button>
+    <div class="geo-scale-dropdown" id="geo-scale-dropdown-1"></div>
+    <button class="geo-snap-btn" id="geo-snap-btn-1" title="Snap to grid">🧲</button>
+    <button class="geo-grid-btn" id="geo-grid-btn-1" title="Toggle grid">▦</button>
+  </div>
+  <div class="geo-strip" data-i="2">
+    <button class="geo-label" id="geo-label-2"><span class="geo-tag" id="geo-tag-2">TOP · 1×</span><span class="geo-arrow">▼</span></button>
+    <div class="geo-dropdown" id="geo-dropdown-2"></div>
+    <button class="geo-scale-btn" id="geo-scale-btn-2" title="Grid scale">1×</button>
+    <div class="geo-scale-dropdown" id="geo-scale-dropdown-2"></div>
+    <button class="geo-snap-btn" id="geo-snap-btn-2" title="Snap to grid">🧲</button>
+    <button class="geo-grid-btn" id="geo-grid-btn-2" title="Toggle grid">▦</button>
+  </div>
+</div>
 <div id="map-select" class="hidden">
   <h2>SELECT MAP</h2>
   <p class="map-sub">Pick a map to play. Switching keeps everything you earned.</p>

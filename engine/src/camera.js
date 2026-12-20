@@ -9,7 +9,7 @@
    ==================================================================== */
 import * as THREE from 'three';
 import { getBoxes } from './hitbox3d.js';
-import { ctx, state, GROUND_Y, CAMERA_HEIGHT, PLAYER_HEIGHT } from './state.js';
+import { ctx, state, GROUND_Y, CAMERA_HEIGHT, PLAYER_HEIGHT, MAP_SIZE } from './state.js';
 import { controls } from './controls.js';
 import { refreshBox } from './hitbox3d.js';
 
@@ -158,4 +158,88 @@ export function updateCamera(dt) {
 
   ctx.camera.lookAt(lookTarget);
   if (state.cameraFov !== ctx.camera.fov) ctx.camera.fov = state.cameraFov, ctx.camera.updateProjectionMatrix();
+}
+
+/* ---- Geometry preview (📐) — three orthographic viewports -------------
+   Per-view tint: gold (front), cool blue (side), green (top).
+   Each view is a full-height strip rendered with setScissor/setViewport.
+   Sky/fog are frozen (not advanced) during geo mode.
+   ------------------------------------------------------------------------ */
+
+export const GEO_VIEWS = [
+  { view: 'front', tint: '#f3d98c', label: 'Front' },
+  { view: 'side',  tint: '#6ea8d6', label: 'Side' },
+  { view: 'top',   tint: '#7fc47f', label: 'Top' },
+];
+
+let geoCameras = null;
+
+function ensureGeoCameras() {
+  if (geoCameras) return geoCameras;
+  geoCameras = GEO_VIEWS.map(() => {
+    const cam = new THREE.OrthographicCamera(-1, 1, 1, -1, 0.1, 2500);
+    cam.frustumCulled = false;
+    return cam;
+  });
+  return geoCameras;
+}
+
+// views: array of { view, tint, zoom, hideLabel, pan: {x, y} }
+// zoom: >1 zooms in (smaller frustum).
+const HALF = MAP_SIZE / 2;
+
+export function updateGeoCameras(views, renderer) {
+  const cams = ensureGeoCameras();
+  const w = renderer.domElement.width / renderer.getPixelRatio();
+  const h = renderer.domElement.height / renderer.getPixelRatio();
+  // window.innerWidth/innerHeight is the CSS size; use that for aspect
+  const innerW = window.innerWidth;
+  const innerH = window.innerHeight;
+  const colW = innerW / 3;
+  const colH = innerH;
+  const aspect = colW / colH;
+  for (let i = 0; i < 3; i++) {
+    const v = views[i] || GEO_VIEWS[i];
+    const cam = cams[i];
+    const zoom = v.zoom && v.zoom > 0 ? v.zoom : 1;
+    const halfW = (HALF * 1.1) / zoom;
+    const halfH = halfW / aspect;
+    const pan = v.pan || { x: 0, y: 0 };
+    if (v.view === 'front') {
+      // camera in front (+Z), looking at map center along -Z
+      cam.position.set(pan.x, pan.y, HALF * 3);
+      cam.up.set(0, 1, 0);
+      cam.lookAt(pan.x, pan.y, 0);
+    } else if (v.view === 'side') {
+      // camera in side (+X), looking at map center along -X
+      cam.position.set(HALF * 3, pan.y, pan.x);
+      cam.up.set(0, 1, 0);
+      cam.lookAt(0, pan.y, pan.x);
+    } else {
+      // top: looking straight down, camera at +Y
+      cam.position.set(pan.x, HALF * 3, pan.y);
+      cam.up.set(0, 0, -1);
+      cam.lookAt(pan.x, 0, pan.y);
+    }
+    cam.left = -halfW; cam.right = halfW; cam.top = halfH; cam.bottom = -halfH;
+    cam.updateProjectionMatrix();
+    cam.updateMatrixWorld();
+  }
+  return cams;
+}
+
+// Collect all sky meshes so they can be hidden during wireframe passes.
+export function collectSkyMeshes(sky) {
+  const list = [];
+  if (!sky) return list;
+  for (const key of ['dome', 'nightDome', 'dayDome', 'sunMesh', 'glow', 'moonMesh', 'moonGlow', 'sunShaft', 'moonShaft']) {
+    if (sky[key]) list.push(sky[key]);
+  }
+  for (const shaft of (sky.eyeShafts || [])) if (shaft) list.push(shaft);
+  for (const eye of (sky.eyes || [])) {
+    if (eye.mesh) list.push(eye.mesh);
+    if (eye.glow) list.push(eye.glow);
+  }
+  if (sky.shootingStars && sky.shootingStars.points) list.push(sky.shootingStars.points);
+  return list;
 }

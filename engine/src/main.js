@@ -9,7 +9,7 @@
 import * as THREE from 'three';
 import { controls } from './controls.js';
 import { createUI } from './ui.js';
-import { ctx, state, xpForLevel, TIME_SCALE, INGAME_DAY_SECONDS, INGAME_DAY_HOURS, PLAYER_HEIGHT } from './state.js';
+import { ctx, state, xpForLevel, TIME_SCALE, INGAME_DAY_SECONDS, INGAME_DAY_HOURS, PLAYER_HEIGHT, MAP_SIZE } from './state.js';
 import { createTerrain, buildProceduralHero, loadPlayerModel } from './world.js';
 import { loadGrass, updateGrass } from './grass.js';
 import { applyPhysics, reset } from './player.js';
@@ -24,7 +24,7 @@ import { loadSmithyOvens } from './smithy_ovens.js';
 import { setChestRemove, selectedTool, selectedItem } from './ui.js';
 import { collectTargets, targetLabel } from './resources.js';
 import { startMining, updateMining, cancelMining } from './mining.js';
-import { updateCamera } from './camera.js';
+import { updateCamera, updateGeoCameras, collectSkyMeshes, GEO_VIEWS } from './camera.js';
 import { updateLabels } from './labels.js';
 import { updateHitboxDebug } from './hitboxes.js';
 import { Sky } from './sky.js';
@@ -38,6 +38,557 @@ import { initWeather, updateWeather, clearWeather, getWeatherLabel } from './wea
 let ui = null;
 let currentMapName = null;
 let gameStarted = false;
+
+/* ---- Geometry preview (📐) ---- */
+const geoConfig = [
+  { view: 'front', tint: '#f3d98c', zoom: 1, hideLabel: false, pan: { x: 0, y: 0 }, grid: false, gridScale: 1, snap: false },
+  { view: 'side',  tint: '#6ea8d6', zoom: 1, hideLabel: false, pan: { x: 0, y: 0 }, grid: false, gridScale: 1, snap: false },
+  { view: 'top',   tint: '#7fc47f', zoom: 1, hideLabel: false, pan: { x: 0, y: 0 }, grid: false, gridScale: 1, snap: false },
+];
+const GEO_TINTS = ['#f3d98c', '#6ea8d6', '#7fc47f', '#e0915e', '#e8dfc8', '#7fcad0'];
+const GEO_ZOOM_OPTIONS = [1, 2, 4, 8];
+const GEO_GRID_SCALE_OPTIONS = [0.125, 0.25, 0.5, 0.75, 1, 2, 4];
+const geoWiremats = [0, 1, 2].map(i => new THREE.MeshBasicMaterial({ wireframe: true, color: new THREE.Color(geoConfig[i].tint) }));
+let geoSkyMeshes = null;
+
+/* In-game grid: 2-unit cells (TILE_SIZE), spanning the full map on the
+   ground plane / world vertical planes for each ortho view. */
+const GEO_GRID_BASE_STEP = 2.0;   // in-game units, matches the build snap cell
+let geoGridScene = null;
+let geoGridMeshes = null;
+
+function buildViewGrid(view, tint, step) {
+  const HALF = MAP_SIZE / 2;
+  const n = Math.round(MAP_SIZE / step);
+  const verts = [];
+  for (let k = 0; k <= n; k++) {
+    const a = -HALF + k * step;
+    if (view === 'front') {
+      verts.push(a, -HALF, 0, a, HALF, 0);   // vertical
+      verts.push(-HALF, a, 0, HALF, a, 0);   // horizontal
+    } else if (view === 'side') {
+      verts.push(0, -HALF, a, 0, HALF, a);   // vertical
+      verts.push(0, a, -HALF, 0, a, HALF);   // horizontal
+    } else { // top
+      verts.push(a, 0, -HALF, a, 0, HALF);   // vertical
+      verts.push(-HALF, 0, a, HALF, 0, a);   // horizontal
+    }
+  }
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.BufferAttribute(new Float32Array(verts), 3));
+  geo.computeBoundingBox();
+  geo.computeBoundingSphere();
+  const mesh = new THREE.LineSegments(geo, new THREE.LineBasicMaterial({
+    color: new THREE.Color(tint), transparent: true, opacity: 0.4,
+  }));
+  mesh.frustumCulled = false;
+  return mesh;
+}
+
+function gridStep(i) {
+  return GEO_GRID_BASE_STEP * (geoConfig[i].gridScale || 1);
+}
+
+function buildGridMesh(i) {
+  return buildViewGrid(geoConfig[i].view, geoConfig[i].tint, gridStep(i));
+}
+
+function ensureGeoGrid() {
+  if (geoGridMeshes) return geoGridMeshes;
+  geoGridMeshes = [buildGridMesh(0), buildGridMesh(1), buildGridMesh(2)];
+  geoGridScene = new THREE.Scene();
+  for (const m of geoGridMeshes) { m.visible = false; geoGridScene.add(m); }
+  return geoGridMeshes;
+}
+
+function rebuildGeoGrid(i) {
+  ensureGeoGrid();
+  const old = geoGridMeshes[i];
+  if (old) {
+    geoGridScene?.remove(old);
+    old.geometry.dispose();
+    old.material.dispose();
+  }
+  const mesh = buildGridMesh(i);
+  mesh.visible = !!geoConfig[i].grid;
+  geoGridMeshes[i] = mesh;
+  geoGridScene.add(mesh);
+}
+
+/* ---- Geometry draw (📐): LMB drag in a viewport creates a 3D box ---- */
+/* ---- Geometry preview (📐): draw / edit / commit boxes ---- */
+const GEO_DEFAULT_DEPTH = 2.0;   // fixed third-axis size (map-tile scale)
+const GEO_DEFAULT_HEIGHT = 2.0;
+const GEO_MIN_SIZE = 0.1;
+const unitBoxGeo = new THREE.BoxGeometry(1, 1, 1);
+let unitBoxEdgesGeo = null;
+const edgeMarkerGeo = new THREE.SphereGeometry(0.12, 12, 8);
+const edgeMarkerMat = new THREE.MeshBasicMaterial({ color: 0xf3d98c });
+let geoMarkers = null;  // drag-handle spheres (one per box face, world-sized)
+
+/* ---- textures ---- */
+const GEO_TEXTURE_INDEX_URL = './textures/index.json';
+let texturesList = [{ name: 'stone_tile', label: 'Stone Tile', file: 'stone_tile.png' }];
+let textureCache = {};
+let geoTexture = 'stone_tile';
+
+function loadTextures() {
+  return fetch(GEO_TEXTURE_INDEX_URL).then(res => {
+    if (!res.ok) throw new Error('index not found');
+    return res.json();
+  }).then(data => {
+    if (Array.isArray(data.textures) && data.textures.length) {
+      texturesList = data.textures.map(t => ({ name: t.name || t.file, label: t.label || t.name || t.file, file: t.file }));
+    }
+  }).catch(e => { console.warn('[engine] texture index load failed:', e.message); });
+}
+
+function ensureTexture(name) {
+  if (textureCache[name]) return textureCache[name];
+  const defn = texturesList.find(t => t.name === name);
+  if (!defn || !defn.file) { textureCache[name] = null; return null; }
+  const loader = new THREE.TextureLoader();
+  loader.load('./textures/' + defn.file, tex => {
+    tex.colorSpace = THREE.SRGBColorSpace;
+    tex.wrapS = tex.wrapT = THREE.RepeatWrapping;
+    tex.generateMipmaps = true;
+    const maxAniso = ctx.renderer && ctx.renderer.capabilities ? ctx.renderer.capabilities.getMaxAnisotropy() : 1;
+    tex.anisotropy = maxAniso;
+    textureCache[name] = tex;
+    // committed/preview materials used a null map before the texture arrived — rebuild them
+    geoMeshMats.delete(`mesh:committed:${name}`);
+    geoMeshMats.delete(`mesh:preview:${name}`);
+    refreshGeoPreviewMaterial();
+    for (const item of placedGeometry) {
+      if (item.texture === name && item.group && item.group.userData.mesh) {
+        item.group.userData.mesh.material = getGeoMeshMaterial(item.texture, 1);
+      }
+    }
+  }, undefined, () => { textureCache[name] = null; });
+  return textureCache[name];
+}
+
+function geoTextureColor(name) {
+  return name === 'grey' ? '#888888' : '#e8dfc8';
+}
+
+const geoEdgeMats = new Map();
+const geoMeshMats = new Map();
+
+function getGeoEdgeMat(color) {
+  const key = 'edge:' + color;
+  if (!geoEdgeMats.get(key)) geoEdgeMats.set(key, new THREE.LineBasicMaterial({ color }));
+  return geoEdgeMats.get(key);
+}
+
+function applyTriplanar(mat, tileSize) {
+  // world-space triplanar tiling: blend 3 axis samples by world-normal weight
+  mat.onBeforeCompile = (shader) => {
+    shader.uniforms.uTileSize = { value: tileSize };
+    shader.vertexShader = 'varying vec3 vTriPlanarWorldPos;\nvarying vec3 vTriPlanarWorldNormal;\n' + shader.vertexShader.replace(
+      '#include <project_vertex>',
+      '#include <project_vertex>\n  vTriPlanarWorldPos = (modelMatrix * vec4(transformed, 1.0)).xyz;\n  vTriPlanarWorldNormal = normalize(mat3(modelMatrix) * objectNormal);'
+    );
+    shader.fragmentShader = 'varying vec3 vTriPlanarWorldPos;\nvarying vec3 vTriPlanarWorldNormal;\nuniform float uTileSize;\n' + shader.fragmentShader.replace(
+      '#include <map_fragment>',
+      `
+      vec3 n3 = normalize(vTriPlanarWorldNormal);
+      float sumN = abs(n3.x) + abs(n3.y) + abs(n3.z);
+      if (sumN < 0.001) sumN = 1.0;
+      vec3 sampleX = textureLod(map, fract(vec2(vTriPlanarWorldPos.z / uTileSize, vTriPlanarWorldPos.y / uTileSize)), 3.0).rgb;
+      vec3 sampleY = textureLod(map, fract(vec2(vTriPlanarWorldPos.x / uTileSize, vTriPlanarWorldPos.z / uTileSize)), 3.0).rgb;
+      vec3 sampleZ = textureLod(map, fract(vec2(vTriPlanarWorldPos.x / uTileSize, vTriPlanarWorldPos.y / uTileSize)), 3.0).rgb;
+      diffuseColor.rgb *= sampleX * (abs(n3.x) / sumN) + sampleY * (abs(n3.y) / sumN) + sampleZ * (abs(n3.z) / sumN);
+      `
+    );
+  };
+  mat.needsUpdate = true;
+}
+
+function getGeoMeshMaterial(name, opacity) {
+  const key = `mesh:${opacity === 1 ? 'committed' : 'preview'}:${name}`;
+  let mat = geoMeshMats.get(key);
+  if (mat) return mat;
+  const isGrey = name === 'grey' || !textureCache[name];
+  if (opacity < 1) {
+    mat = new THREE.MeshBasicMaterial({
+      color: isGrey ? geoTextureColor(name) : '#ffffff',
+      map: textureCache[name] || null,
+      transparent: true,
+      opacity,
+      depthWrite: false,
+    });
+  } else {
+    mat = new THREE.MeshStandardMaterial({
+      color: isGrey ? geoTextureColor(name) : '#ffffff',
+      map: textureCache[name] || null,
+      roughness: 0.9,
+      metalness: 0.0,
+    });
+    if (textureCache[name]) applyTriplanar(mat, GEO_DEFAULT_DEPTH);
+  }
+  geoMeshMats.set(key, mat);
+  return mat;
+}
+
+/* ---- pending (unconfirmed) box + committed boxes ---- */
+let pendingGeo = null;      // { center:{x,y,z}, size:{x,y,z}, texture }
+const placedGeometry = [];  // committed boxes { center, size, texture, group }
+let geoGeoScene = null;
+let geoPreview = null;
+let geoPlacedScene = null;
+
+function ensureGeoGeoScene() {
+  if (geoGeoScene) return geoGeoScene;
+  geoGeoScene = new THREE.Scene();
+  geoPlacedScene = new THREE.Scene();
+  for (const item of placedGeometry) geoPlacedScene.add(item.group);
+  geoGeoScene.add(geoPlacedScene);
+  geoPreview = new THREE.Group();
+  const mesh = new THREE.Mesh(unitBoxGeo, getGeoMeshMaterial(geoTexture, 0.35));
+  const edges = new THREE.LineSegments(getUnitBoxEdges(), getGeoEdgeMat(geoTextureColor(geoTexture)));
+  geoPreview.add(mesh, edges);
+  geoPreview.visible = false;
+  geoPreview.userData.mesh = mesh;
+  geoPreview.userData.edges = edges;
+  geoGeoScene.add(geoPreview);
+  geoMarkers = new THREE.Group();
+  for (let i = 0; i < 15; i++) geoMarkers.add(new THREE.Mesh(edgeMarkerGeo, edgeMarkerMat));
+  geoMarkers.visible = false;
+  geoGeoScene.add(geoMarkers);
+  return geoGeoScene;
+}
+
+function getUnitBoxEdges() {
+  if (!unitBoxEdgesGeo) unitBoxEdgesGeo = new THREE.EdgesGeometry(unitBoxGeo);
+  return unitBoxEdgesGeo;
+}
+
+function makeGeoBoxGroup(texture, opacity, showEdges) {
+  const g = new THREE.Group();
+  const mesh = new THREE.Mesh(unitBoxGeo, getGeoMeshMaterial(texture, opacity));
+  mesh.castShadow = opacity === 1;
+  mesh.receiveShadow = opacity === 1;
+  g.add(mesh);
+  g.userData.mesh = mesh;
+  g.userData.edges = null;
+  if (showEdges) {
+    const edges = new THREE.LineSegments(getUnitBoxEdges(), getGeoEdgeMat(geoTextureColor(texture)));
+    g.add(edges);
+    g.userData.edges = edges;
+  }
+  return g;
+}
+
+function refreshGeoPreviewMaterial() {
+  if (!geoPreview) return;
+  geoPreview.userData.mesh.material = getGeoMeshMaterial(geoTexture, 0.35);
+  geoPreview.userData.edges.material = getGeoEdgeMat(geoTextureColor(geoTexture));
+}
+
+function placePendingBox() {
+  if (!pendingGeo) {
+    if (geoPreview) geoPreview.visible = false;
+    if (geoMarkers) geoMarkers.visible = false;
+    return;
+  }
+  ensureGeoGeoScene();
+  geoPreview.visible = true;
+  geoPreview.position.set(pendingGeo.center.x, pendingGeo.center.y, pendingGeo.center.z);
+  geoPreview.scale.set(pendingGeo.size.x, pendingGeo.size.y, pendingGeo.size.z);
+  refreshGeoPreviewMaterial();
+  // drag-handle spheres (world-size, unscaled): one per box axis (min/max)
+  const size = pendingGeo.size;
+  const cx = pendingGeo.center.x, cy = pendingGeo.center.y, cz = pendingGeo.center.z;
+  geoMarkers.visible = true;
+  geoMarkers.position.set(cx, cy, cz);
+  // make the handle spheres visible: scale relative to the box and floor to a world-size size
+  geoMarkers.children[0].position.set(-size.x / 2, 0, 0);  // x min
+  geoMarkers.children[1].position.set(size.x / 2, 0, 0);   // x max
+  geoMarkers.children[2].position.set(0, -size.y / 2, 0);  // y min
+  geoMarkers.children[3].position.set(0, size.y / 2, 0);   // y max
+  geoMarkers.children[4].position.set(0, 0, -size.z / 2);  // z min
+  geoMarkers.children[5].position.set(0, 0, size.z / 2);   // z max
+  // corners: index 6..13 (min/max in x, y, z)
+  const cornerIdx = [
+    [-1,-1,-1],[1,-1,-1],[-1,1,-1],[1,1,-1],
+    [-1,-1,1],[1,-1,1],[-1,1,1],[1,1,1]
+  ];
+  for (let c = 0; c < 8; c++) {
+    geoMarkers.children[6 + c].position.set(cornerIdx[c][0] * size.x / 2, cornerIdx[c][1] * size.y / 2, cornerIdx[c][2] * size.z / 2);
+  }
+  // center (index 14)
+  geoMarkers.children[14].position.set(0, 0, 0);
+  for (const m of geoMarkers.children) m.scale.setScalar(1);
+}
+
+function clearGeoPreview() {
+  if (geoPreview) geoPreview.visible = false;
+  if (geoMarkers) geoMarkers.visible = false;
+}
+
+function clearPendingBox() {
+  pendingGeo = null;
+  if (geoPreview) geoPreview.visible = false;
+  if (geoMarkers) geoMarkers.visible = false;
+}
+
+function clearPlacedGeometry() {
+  for (const item of placedGeometry) {
+    ctx.scene.remove(item.group);
+    if (geoPlacedScene) geoPlacedScene.remove(item.group);
+  }
+  placedGeometry.length = 0;
+}
+
+function makePlacedBox(center, size, texture) {
+  const group = makeGeoBoxGroup(texture, 1, false);
+  group.position.set(center.x, center.y, center.z);
+  group.scale.set(size.x, size.y, size.z);
+  ctx.scene.add(group);
+  if (state.geoMode && geoPlacedScene) geoPlacedScene.add(group);
+  placedGeometry.push({ center: { ...center }, size: { ...size }, texture, group });
+}
+
+function commitPendingBox() {
+  if (!pendingGeo) return false;
+  const texture = pendingGeo.texture || geoTexture || 'stone_tile';
+  ensureTexture(texture);
+  makePlacedBox(pendingGeo.center, pendingGeo.size, texture);
+  clearPendingBox();
+  return true;
+}
+
+function snapshotPlacedGeometry() {
+  return placedGeometry.map(item => ({ x: item.center.x, y: item.center.y, z: item.center.z, sx: item.size.x, sy: item.size.y, sz: item.size.z, texture: item.texture }));
+}
+
+function restorePlacedGeometry(defs) {
+  clearPlacedGeometry();
+  for (const d of defs || []) {
+    if (!d) continue;
+    const center = { x: d.x || 0, y: d.y || 0, z: d.z || 0 };
+    const size = { x: d.sx || d.size?.x || 1, y: d.sy || d.size?.y || 1, z: d.sz || d.size?.z || 1 };
+    const texture = d.texture || 'stone_tile';
+    ensureTexture(texture);
+    makePlacedBox(center, size, texture);
+  }
+}
+
+function geoColumnWorld(i, clientX, clientY) {
+  const cfg = geoConfig[i];
+  const colW = window.innerWidth / 3;
+  const colH = window.innerHeight;
+  const aspect = colW / colH;
+  const halfW = (MAP_SIZE / 2 * 1.1) / (cfg.zoom > 0 ? cfg.zoom : 1);
+  const halfH = halfW / aspect;
+  const cams = updateGeoCameras(geoConfig, ctx.renderer);
+  const cam = cams[i];
+  const right = new THREE.Vector3().setFromMatrixColumn(cam.matrixWorld, 0);
+  const up = new THREE.Vector3().setFromMatrixColumn(cam.matrixWorld, 1);
+  const px = clientX - Math.round(i * colW);
+  const pxRel = px / colW;
+  const pyRel = clientY / colH;
+  const localX = (pxRel - 0.5) * 2 * halfW;
+  const localY = (0.5 - pyRel) * 2 * halfH;
+  const p = cam.position.clone()
+    .addScaledVector(right, localX)
+    .addScaledVector(up, localY);
+  return p;
+}
+
+function parseGeoRect(i, x0, y0, x1, y1) {
+  const Px0 = geoColumnWorld(i, x0, y0);
+  const Px1 = geoColumnWorld(i, x1, y1);
+  const view = geoConfig[i].view;
+  if (view === 'front') {
+    return { view, minX: Math.min(Px0.x, Px1.x), maxX: Math.max(Px0.x, Px1.x), minY: Math.min(Px0.y, Px1.y), maxY: Math.max(Px0.y, Px1.y) };
+  } else if (view === 'side') {
+    return { view, minZ: Math.min(Px0.z, Px1.z), maxZ: Math.max(Px0.z, Px1.z), minY: Math.min(Px0.y, Px1.y), maxY: Math.max(Px0.y, Px1.y) };
+  }
+  return { view, minX: Math.min(Px0.x, Px1.x), maxX: Math.max(Px0.x, Px1.x), minZ: Math.min(Px0.z, Px1.z), maxZ: Math.max(Px0.z, Px1.z) };
+}
+
+function snapRect(i, rect) {
+  if (!geoConfig[i].snap) return rect;
+  const step = gridStep(i);
+  const view = rect.view;
+  if (view === 'front') {
+    rect.minX = Math.round(rect.minX / step) * step; rect.maxX = Math.round(rect.maxX / step) * step;
+    rect.minY = Math.round(rect.minY / step) * step; rect.maxY = Math.round(rect.maxY / step) * step;
+  } else if (view === 'side') {
+    rect.minZ = Math.round(rect.minZ / step) * step; rect.maxZ = Math.round(rect.maxZ / step) * step;
+    rect.minY = Math.round(rect.minY / step) * step; rect.maxY = Math.round(rect.maxY / step) * step;
+  } else {
+    rect.minX = Math.round(rect.minX / step) * step; rect.maxX = Math.round(rect.maxX / step) * step;
+    rect.minZ = Math.round(rect.minZ / step) * step; rect.maxZ = Math.round(rect.maxZ / step) * step;
+  }
+  return rect;
+}
+
+function rectExtents(rect) {
+  const view = rect.view;
+  if (view === 'front') return [rect.maxX - rect.minX, rect.maxY - rect.minY];
+  if (view === 'side') return [rect.maxZ - rect.minZ, rect.maxY - rect.minY];
+  return [rect.maxX - rect.minX, rect.maxZ - rect.minZ];
+}
+
+function pendingBoxBounds(i) {
+  if (!pendingGeo) return null;
+  const c = pendingGeo.center, s = pendingGeo.size;
+  const b = { minX: c.x - s.x / 2, maxX: c.x + s.x / 2, minY: c.y - s.y / 2, maxY: c.y + s.y / 2, minZ: c.z - s.z / 2, maxZ: c.z + s.z / 2 };
+  const view = geoConfig[i].view;
+  if (view === 'front') return { view, minX: b.minX, maxX: b.maxX, minY: b.minY, maxY: b.maxY };
+  if (view === 'side') return { view, minZ: b.minZ, maxZ: b.maxZ, minY: b.minY, maxY: b.maxY };
+  return { view, minX: b.minX, maxX: b.maxX, minZ: b.minZ, maxZ: b.maxZ };
+}
+
+function edgeVals(view, p) {
+  if (view === 'front') return { x: p.x, y: p.y };
+  if (view === 'side') return { z: p.z, y: p.y };
+  return { x: p.x, z: p.z };
+}
+
+function edgeAxisDef(view) {
+  return view === 'front' ? ['x', 'y'] : view === 'side' ? ['z', 'y'] : ['x', 'z'];
+}
+
+function findGeoHit(i, clientX, clientY) {
+  if (!pendingGeo) return null;
+  const b = pendingBoxBounds(i);
+  if (!b) return null;
+  const view = geoConfig[i].view;
+  const vals = edgeVals(view, geoColumnWorld(i, clientX, clientY));
+  const axes = edgeAxisDef(view);
+  const colW = window.innerWidth / 3;
+  const colH = window.innerHeight;
+  const aspect = colW / colH;
+  const halfW = (MAP_SIZE / 2 * 1.1) / (geoConfig[i].zoom > 0 ? geoConfig[i].zoom : 1);
+  const halfH = halfW / aspect;
+  const worldPerPx = (2 * halfH) / colH;
+  const tol = 26 * worldPerPx;
+  const extents = { x: [b.minX, b.maxX], y: [b.minY, b.maxY], z: [b.minZ, b.maxZ] };
+  const candidates = [];
+  // edge candidates (one axis of the view)
+  for (const axis of axes) {
+    const lo = extents[axis][0], hi = extents[axis][1];
+    const v = vals[axis];
+    candidates.push({ kind: 'edge', edge: 'min' + axis.toUpperCase(), axis, val: lo, d: Math.abs(v - lo) });
+    candidates.push({ kind: 'edge', edge: 'max' + axis.toUpperCase(), axis, val: hi, d: Math.abs(v - hi) });
+  }
+  // corner candidates (both view axes of the view, max of the two distances)
+  const q0 = axes[0], q1 = axes[1];
+  const cornerBest = { best: null, d: Infinity };
+  for (const s0 of ['min', 'max']) for (const s1 of ['min', 'max']) {
+    const p0 = extents[q0][s0 === 'min' ? 0 : 1];
+    const p1 = extents[q1][s1 === 'min' ? 0 : 1];
+    const d0 = Math.abs(vals[q0] - p0);
+    const d1 = Math.abs(vals[q1] - p1);
+    if (d0 < tol * 0.6 && d1 < tol * 0.6) {
+      const d = Math.max(d0, d1);
+      if (d < cornerBest.d) {
+        cornerBest.best = { kind: 'corner', ax0: q0, sign0: s0, ax1: q1, sign1: s1, d };
+        cornerBest.d = d;
+      }
+    }
+  }
+  // center candidate (drag the box as a whole)
+  const cx = pendingGeo.center[q0], cy = pendingGeo.center[q1];
+  const centerD = Math.hypot(vals[q0] - cx, vals[q1] - cy);
+
+  // priority: corner > edge > center
+  if (cornerBest.best) return cornerBest.best;
+  let bestEdge = null, bestEdgeD = Infinity;
+  for (const c of candidates) {
+    if (c.kind === 'edge' && c.d < tol && c.d < bestEdgeD) { bestEdge = c; bestEdgeD = c.d; }
+  }
+  if (bestEdge) return bestEdge;
+  if (centerD < tol) return { kind: 'center', d: centerD };
+  return null;
+}
+
+function applyGeoDrag(i, hit, clientX, clientY, geoEdgeDrag) {
+  if (!pendingGeo || !hit) return;
+  const view = geoConfig[i].view;
+  const vals = edgeVals(view, geoColumnWorld(i, clientX, clientY));
+  const step = gridStep(i);
+  const snap = geoConfig[i].snap;
+  const c = pendingGeo.center, size = pendingGeo.size;
+  let minX = c.x - size.x / 2, maxX = c.x + size.x / 2;
+  let minY = c.y - size.y / 2, maxY = c.y + size.y / 2;
+  let minZ = c.z - size.z / 2, maxZ = c.z + size.z / 2;
+
+  if (hit.kind === 'center') {
+    const startVals = edgeVals(view, geoColumnWorld(i, geoEdgeDrag.startX, geoEdgeDrag.startY));
+    const axes = edgeAxisDef(view);
+    const delta = { x: 0, y: 0, z: 0 };
+    for (const ax of axes) delta[ax] = vals[ax] - startVals[ax];
+    const startCenter = geoEdgeDrag.startCenter;
+    let nCenter = { x: startCenter.x + delta.x, y: startCenter.y + delta.y, z: startCenter.z + delta.z };
+    if (snap) {
+      nCenter.x = Math.round(nCenter.x / step) * step;
+      nCenter.y = Math.round(nCenter.y / step) * step;
+      nCenter.z = Math.round(nCenter.z / step) * step;
+    }
+    pendingGeo.center = nCenter;
+    placePendingBox();
+    return;
+  }
+
+  if (hit.kind === 'corner') {
+    const corners = [[hit.ax0, hit.sign0], [hit.ax1, hit.sign1]];
+    for (const [axis, sign] of corners) {
+      const raw = vals[axis];
+      const v = snap ? Math.round(raw / step) * step : raw;
+      if (axis === 'x') {
+        if (sign === 'min') minX = Math.min(v, maxX - GEO_MIN_SIZE);
+        else maxX = Math.max(v, minX + GEO_MIN_SIZE);
+      } else if (axis === 'y') {
+        if (sign === 'min') minY = Math.min(v, maxY - GEO_MIN_SIZE);
+        else maxY = Math.max(v, minY + GEO_MIN_SIZE);
+      } else { // z
+        if (sign === 'min') minZ = Math.min(v, maxZ - GEO_MIN_SIZE);
+        else maxZ = Math.max(v, minZ + GEO_MIN_SIZE);
+      }
+    }
+  } else { // edge
+    const axis = hit.axis;
+    const raw = vals[axis];
+    const v = snap ? Math.round(raw / step) * step : raw;
+    if (axis === 'x') {
+      if (hit.edge === 'minX') minX = Math.min(v, maxX - GEO_MIN_SIZE);
+      else maxX = Math.max(v, minX + GEO_MIN_SIZE);
+    } else if (axis === 'y') {
+      if (hit.edge === 'minY') minY = Math.min(v, maxY - GEO_MIN_SIZE);
+      else maxY = Math.max(v, minY + GEO_MIN_SIZE);
+    } else { // z
+      if (hit.edge === 'minZ') minZ = Math.min(v, maxZ - GEO_MIN_SIZE);
+      else maxZ = Math.max(v, minZ + GEO_MIN_SIZE);
+    }
+  }
+  pendingGeo.center = { x: (minX + maxX) / 2, y: (minY + maxY) / 2, z: (minZ + maxZ) / 2 };
+  pendingGeo.size = { x: Math.max(maxX - minX, GEO_MIN_SIZE), y: Math.max(maxY - minY, GEO_MIN_SIZE), z: Math.max(maxZ - minZ, GEO_MIN_SIZE) };
+  placePendingBox();
+}
+
+function pendingBoxFromRect(rect, view) {
+  const c = { x: 0, y: 0, z: 0 }, s = { x: 1, y: 1, z: 1 };
+  if (view === 'front') {
+    const w = rect.maxX - rect.minX, h = rect.maxY - rect.minY;
+    c.x = (rect.minX + rect.maxX) / 2; c.y = (rect.minY + rect.maxY) / 2; c.z = 0;
+    s.x = w; s.y = h; s.z = GEO_DEFAULT_DEPTH;
+  } else if (view === 'side') {
+    const d = rect.maxZ - rect.minZ, h = rect.maxY - rect.minY;
+    c.x = 0; c.y = (rect.minY + rect.maxY) / 2; c.z = (rect.minZ + rect.maxZ) / 2;
+    s.x = GEO_DEFAULT_DEPTH; s.y = h; s.z = d;
+  } else {
+    const w = rect.maxX - rect.minX, d = rect.maxZ - rect.minZ;
+    c.x = (rect.minX + rect.maxX) / 2; c.y = 0; c.z = (rect.minZ + rect.maxZ) / 2;
+    s.x = w; s.y = GEO_DEFAULT_HEIGHT; s.z = d;
+  }
+  return { center: c, size: s };
+}
+
 
 /* ---- menu / map selection ---- */
 function showMainMenu() {
@@ -225,6 +776,8 @@ function clearMapEntities() {
   window.__smithyOvens = [];
   for (const inst of ctx.placedBuildings || []) ctx.scene.remove(inst);
   ctx.placedBuildings = [];
+  clearPlacedGeometry();
+  clearPendingBox();
   clearEditorNonBuildings();
   exitPlacementSafe();
   for (const npc of ctx.npcs) { ctx.scene.remove(npc.group); removeLabel(npc); }
@@ -263,6 +816,7 @@ function loadEntities(map) {
     loadEditorBuildings(map);
     loadEditorModels(map);
   }
+  restorePlacedGeometry(map.geometry);
   state.enemyRespawnTimer = 0;
   console.log('[engine] entities loaded for', map.name, '— enemy/NPCs/chests/trees/rocks/ores/workbenches/ovens placed');
 }
@@ -272,6 +826,7 @@ async function loadIntoEditor(map) {
   // Load a map payload into the editor (shared by the editor Load modal and the map-selection Edit button)
   clearMapEntities();
   ctx.map = map;
+  restorePlacedGeometry(map.geometry);
   const isEditorMap = !!(map.placedBuildings || map.models || map.enemies);
   let n = 0, m = 0;
   if (isEditorMap) {
@@ -311,6 +866,7 @@ function enterEditor(mapName = null) {
   clearMapEntities();   // spawn an empty map (no entities)
   ctx.map = null;
   state.editorMode = true;
+  document.body.classList.add('editor');
   state.pos.set(0, PLAYER_HEIGHT + 6, 0);
   state.vel.set(0, 0, 0);
   ctx.playerGroup.position.copy(state.pos);
@@ -334,6 +890,7 @@ function exitEditor() {
   if (overlay) overlay.classList.remove('show');
   closeEditorModal();
   state.editorMode = false;
+  document.body.classList.remove('editor');
   state.pos.set(0, PLAYER_HEIGHT, 0);
   state.vel.set(0, 0, 0);
   ctx.playerGroup.position.copy(state.pos);
@@ -343,6 +900,290 @@ function exitEditor() {
   const btnMaps = document.getElementById('btn-maps');
   if (btnMaps) btnMaps.style.display = 'none';
   console.log('[engine] map editor exited');
+}
+
+
+/* ---- Geometry preview (📐) toggle ---- */
+function getHintEl() { return document.getElementById('editor-overlay')?.querySelector('.editor-hint'); }
+
+function enterGeoMode() {
+  if (state.geoMode) return;
+  // read-only: no placement, no NPC/enemy editing, fly paused
+  if (isPlacementOpen()) exitPlacement();
+  if (ui) {
+    if (ui.isBuildOpen()) ui.closeBuildPanel();
+    if (ui.isNPCOpen()) ui.closeNPCPanel();
+    if (ui.isChestOpen()) ui.closeChestPanel();
+    if (ui.isSmithyOpen()) ui.closeSmithyPanel();
+    if (ui.isCraftingOpen()) ui.closeCraftingPanel();
+    if (ui.isNPCEditorOpen()) ui.closeNPCEditorPanel();
+    if (ui.isEnemyEditorOpen()) ui.closeEnemyEditorPanel();
+    if (ui.isChestEditorOpen()) ui.closeChestEditorPanel();
+    if (ui.isEditorInventoryOpen()) ui.closeEditorInventoryPanel();
+  }
+  state.geoMode = true;
+  ensureGeoGeoScene();
+  for (const item of placedGeometry) geoPlacedScene.add(item.group);
+  const overlay = document.getElementById('geo-viewports');
+  if (overlay) overlay.classList.add('show');
+  refreshGeoLabels();
+  buildGeoTextureDropdown();
+  refreshGeoTextureLabel();
+  const hint = getHintEl();
+  if (hint) hint.textContent = 'front · side · top · LMB drag: edge = resize · corner = diagonal resize · center = move box · LMB drag in empty space: draw box · RMB: cancel · Ctrl+D: commit · middle-mouse drag: pan · scroll: zoom · click 📐 / ESC to exit';
+  console.log('[engine] geometry preview on — read-only 3-viewport wireframe');
+}
+
+function exitGeoMode() {
+  if (!state.geoMode) return;
+  clearPendingBox();
+  for (const item of placedGeometry) ctx.scene.add(item.group);
+  state.geoMode = false;
+  const overlay = document.getElementById('geo-viewports');
+  if (overlay) overlay.classList.remove('show');
+  closeGeoDropdowns();
+  const hint = getHintEl();
+  if (hint && state.editorMode) hint.innerHTML = 'SPACE up &nbsp;·&nbsp; CTRL down &nbsp;·&nbsp; SHIFT faster &nbsp;·&nbsp; W A S D move &nbsp;·&nbsp; F build &nbsp;·&nbsp; click NPC to edit &nbsp;·&nbsp; ESC exit';
+  console.log('[engine] geometry preview off');
+}
+
+function toggleGeoMode() {
+  if (state.geoMode) exitGeoMode();
+  else enterGeoMode();
+}
+
+function refreshGeoLabels() {
+  for (let i = 0; i < 3; i++) {
+    const tag = document.getElementById(`geo-tag-${i}`);
+    if (tag) tag.textContent = `${geoConfig[i].view.toUpperCase()} · ${Number(geoConfig[i].zoom.toFixed(2))}×`;
+    const label = document.getElementById(`geo-label-${i}`);
+    if (label) label.style.display = geoConfig[i].hideLabel ? 'none' : 'flex';
+    const gbtn = document.getElementById(`geo-grid-btn-${i}`);
+    if (gbtn) gbtn.classList.toggle('active', !!geoConfig[i].grid);
+    const snapBtn = document.getElementById(`geo-snap-btn-${i}`);
+    if (snapBtn) snapBtn.classList.toggle('active', !!geoConfig[i].snap);
+    const sbtn = document.getElementById(`geo-scale-btn-${i}`);
+    if (sbtn) sbtn.textContent = `${geoConfig[i].gridScale}×`;
+    // keep dropdown content fresh
+    buildGeoDropdown(i);
+    buildGeoScaleDropdown(i);
+  }
+}
+
+function buildGeoScaleDropdown(i) {
+  const dd = document.getElementById(`geo-scale-dropdown-${i}`);
+  if (!dd) return;
+  const cfg = geoConfig[i];
+  dd.innerHTML = GEO_GRID_SCALE_OPTIONS.map(sc =>
+    `<button class="geo-scale-item${cfg.gridScale === sc ? ' active' : ''}" data-i="${i}" data-scale="${sc}">${sc}×</button>`).join('');
+}
+
+function buildGeoDropdown(i) {
+  const dd = document.getElementById(`geo-dropdown-${i}`);
+  if (!dd) return;
+  const cfg = geoConfig[i];
+  const sec = (t) => `<div class="geo-sec">${t}</div>`;
+  const item = (label, active, dataAttr, extra) =>
+    `<button class="geo-item${active ? ' active' : ''}" data-i="${i}" ${extra || ''}><span class="geo-label-text">${label}</span></button>`;
+  let html = sec('View');
+  html += ['front', 'side', 'top'].map(v => item(v.charAt(0).toUpperCase() + v.slice(1), cfg.view === v, `data-view="${v}"`)).join('');
+  html += sec('Zoom');
+  html += GEO_ZOOM_OPTIONS.map(z => item(`${z}×`, cfg.zoom === z, `data-zoom="${z}"`)).join('');
+  html += sec('Tint');
+  html += GEO_TINTS.map(t => `<button class="geo-item${cfg.tint === t ? ' active' : ''}" data-i="${i}" data-tint="${t}"><span class="swatch" style="background:${t}"></span><span class="geo-label-text">${t}</span></button>`).join('');
+  html += sec('Grid scale');
+  html += GEO_GRID_SCALE_OPTIONS.map(sc => item(`${sc}×`, cfg.gridScale === sc, `data-gridscale="${sc}"`)).join('');
+  html += sec('Label');
+  html += `<button class="geo-item${!cfg.hideLabel ? ' active' : ''}" data-i="${i}" data-show="1"><span class="geo-label-text">Show label</span></button>`;
+  html += `<button class="geo-item${cfg.hideLabel ? ' active' : ''}" data-i="${i}" data-show="0"><span class="geo-label-text">Hide label</span></button>`;
+  dd.innerHTML = html;
+}
+
+function buildGeoTextureDropdown() {
+  const dd = document.getElementById('geo-texture-dropdown');
+  if (!dd) return;
+  dd.innerHTML = texturesList.map(t =>
+    `<button class="geo-texture-item${geoTexture === t.name ? ' active' : ''}" data-texture="${t.name}"><span class="geo-label-text">${t.label}</span></button>`).join('');
+}
+
+function refreshGeoTextureLabel() {
+  const btn = document.getElementById('geo-texture-btn');
+  const t = texturesList.find(x => x.name === geoTexture);
+  if (btn) btn.textContent = t ? t.label : 'Grey';
+}
+
+function closeGeoTextureDropdown() {
+  const dd = document.getElementById('geo-texture-dropdown');
+  if (dd) dd.classList.remove('show');
+}
+
+function attachGeoTextureDropdown() {
+  const btn = document.getElementById('geo-texture-btn');
+  const dd = document.getElementById('geo-texture-dropdown');
+  if (!btn || !dd) return;
+  btn.addEventListener('click', (e) => {
+    e.stopPropagation();
+    const wasHidden = dd.classList.contains('show');
+    closeGeoDropdowns();
+    closeGeoTextureDropdown();
+    if (!wasHidden) dd.classList.add('show');
+  });
+  dd.addEventListener('click', (e) => {
+    e.stopPropagation();
+    const item = e.target.closest('.geo-texture-item');
+    if (!item) return;
+    geoTexture = item.dataset.texture;
+    ensureTexture(geoTexture);
+    buildGeoTextureDropdown();
+    refreshGeoTextureLabel();
+    refreshGeoPreviewMaterial();
+    closeGeoTextureDropdown();
+  });
+}
+
+function closeGeoDropdowns() {
+  for (let i = 0; i < 3; i++) {
+    const dd = document.getElementById(`geo-dropdown-${i}`);
+    if (dd) dd.classList.remove('show');
+    const sd = document.getElementById(`geo-scale-dropdown-${i}`);
+    if (sd) sd.classList.remove('show');
+  }
+  closeGeoTextureDropdown();
+}
+
+function attachGeoDropdowns() {
+  for (let i = 0; i < 3; i++) {
+    const label = document.getElementById(`geo-label-${i}`);
+    const dd = document.getElementById(`geo-dropdown-${i}`);
+    if (!label || !dd) continue;
+    label.addEventListener('click', (e) => {
+      e.stopPropagation();
+      const wasHidden = dd.classList.contains('show');
+      closeGeoDropdowns();
+      if (!wasHidden) dd.classList.add('show');
+    });
+    dd.addEventListener('click', (e) => {
+      e.stopPropagation();
+      const btn = e.target.closest('.geo-item');
+      if (!btn) return;
+      const j = parseInt(btn.dataset.i, 10);
+      const cfg = geoConfig[j];
+      if (btn.dataset.view) cfg.view = btn.dataset.view;
+      else if (btn.dataset.zoom) cfg.zoom = parseFloat(btn.dataset.zoom);
+      else if (btn.dataset.tint) cfg.tint = btn.dataset.tint;
+      else if (btn.dataset.gridscale) cfg.gridScale = parseFloat(btn.dataset.gridscale);
+      else if (btn.dataset.show !== undefined) cfg.hideLabel = btn.dataset.show === '0';
+      else return;
+      if (cfg.tint !== undefined) geoWiremats[j] = new THREE.MeshBasicMaterial({ wireframe: true, color: new THREE.Color(cfg.tint) });
+      if (btn.dataset.gridscale !== undefined) rebuildGeoGrid(j);
+      const grids = ensureGeoGrid();
+      if (grids[j]) grids[j].material.color = new THREE.Color(cfg.tint);
+      refreshGeoLabels();
+      closeGeoDropdowns();
+    });
+  }
+  for (let i = 0; i < 3; i++) {
+    const gbtn = document.getElementById(`geo-grid-btn-${i}`);
+    if (!gbtn) continue;
+    gbtn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      const cfg = geoConfig[i];
+      cfg.grid = !cfg.grid;
+      refreshGeoLabels();
+    });
+    const sb = document.getElementById(`geo-snap-btn-${i}`);
+    if (sb) sb.addEventListener('click', (e) => {
+      e.stopPropagation();
+      const cfg = geoConfig[i];
+      cfg.snap = !cfg.snap;
+      refreshGeoLabels();
+    });
+    const sbtn = document.getElementById(`geo-scale-btn-${i}`);
+    const sd = document.getElementById(`geo-scale-dropdown-${i}`);
+    if (!sbtn || !sd) continue;
+    sbtn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      const wasHidden = sd.classList.contains('show');
+      closeGeoDropdowns();
+      if (!wasHidden) sd.classList.add('show');
+    });
+    sd.addEventListener('click', (e) => {
+      e.stopPropagation();
+      const btn = e.target.closest('.geo-scale-item');
+      if (!btn) return;
+      const j = parseInt(btn.dataset.i, 10);
+      geoConfig[j].gridScale = parseFloat(btn.dataset.scale);
+      rebuildGeoGrid(j);
+      const grids = ensureGeoGrid();
+      if (grids[j]) grids[j].material.color = new THREE.Color(geoConfig[j].tint);
+      refreshGeoLabels();
+      sd.classList.remove('show');
+    });
+  }
+  // click anywhere outside closes dropdowns
+  window.addEventListener('click', () => closeGeoDropdowns());
+}
+
+function renderGeoViews() {
+  if (!geoSkyMeshes) geoSkyMeshes = collectSkyMeshes(ctx.sky);
+  const cams = updateGeoCameras(geoConfig, ctx.renderer);
+  const w = window.innerWidth, h = window.innerHeight;
+  const colW = w / 3;
+  const orig = geoSkyMeshes.map(m => m.visible);
+  for (const mesh of geoSkyMeshes) mesh.visible = false;
+  ctx.renderer.setScissorTest(true);
+  for (let i = 0; i < 3; i++) {
+    const x = Math.round(i * colW);
+    const width = Math.round(colW);
+    ctx.renderer.setScissor(x, 0, width, h);
+    ctx.renderer.setViewport(x, 0, width, h);
+    ctx.scene.overrideMaterial = geoWiremats[i];
+    ctx.renderer.render(ctx.scene, cams[i]);
+  }
+  ctx.scene.overrideMaterial = null;
+  // grid overlay: rendered per-view (same scissor/viewport, no wireframe override)
+  // autoClear = false so the wireframe content is preserved and the grid draws on top
+  const grids = ensureGeoGrid();
+  ctx.renderer.setScissorTest(true);
+  const prevAutoClear = ctx.renderer.autoClear;
+  ctx.renderer.autoClear = false;
+  for (let i = 0; i < 3; i++) {
+    const x = Math.round(i * colW);
+    const width = Math.round(colW);
+    ctx.renderer.setScissor(x, 0, width, h);
+    ctx.renderer.setViewport(x, 0, width, h);
+    grids[i].visible = !!geoConfig[i].grid;
+    ctx.renderer.render(geoGridScene, cams[i]);
+  }
+  for (const g of grids) g.visible = false;
+  ctx.renderer.autoClear = prevAutoClear;
+  // geometry overlay: committed boxes + drag-preview (same scissor/viewport)
+  const geoScene = ensureGeoGeoScene();
+  const prevAutoClearGeo = ctx.renderer.autoClear;
+  ctx.renderer.autoClear = false;
+  for (let i = 0; i < 3; i++) {
+    const x = Math.round(i * colW);
+    const width = Math.round(colW);
+    ctx.renderer.setScissor(x, 0, width, h);
+    ctx.renderer.setViewport(x, 0, width, h);
+    // scale handle spheres to a constant pixel size for this view's zoom
+    if (geoMarkers) {
+      const cfg = geoConfig[i];
+      const aspect = width / h;
+      const halfW = (MAP_SIZE / 2 * 1.1) / (cfg.zoom > 0 ? cfg.zoom : 1);
+      const halfH = halfW / aspect;
+      const worldPerPx = (2 * halfH) / h;
+      const targetRadius = 4 * worldPerPx;
+      const s = targetRadius / 0.12;
+      for (const m of geoMarkers.children) m.scale.setScalar(s);
+    }
+    ctx.renderer.render(geoScene, cams[i]);
+  }
+  ctx.renderer.autoClear = prevAutoClearGeo;
+  ctx.renderer.setScissorTest(false);
+  for (let i = 0; i < geoSkyMeshes.length; i++) geoSkyMeshes[i].visible = orig[i];
+  // reset viewport to the full canvas (geo mode leaves it at the last column)
+  ctx.renderer.setViewport(0, 0, w, h);
 }
 
 /* ---- editor save / load ---- */
@@ -381,7 +1222,7 @@ function openEditorSaveModal() {
     const title = (titleEl.value || '').trim() || name;
     const description = (descEl.value || '').trim();
     try {
-      const payload = serializeEditorMap(name, title, description);
+      const payload = serializeEditorMap(name, title, description, snapshotPlacedGeometry());
       await saveMap(name, payload);
       closeEditorModal();
       state.editorSavedName = name;
@@ -542,6 +1383,11 @@ function init() {
   if (editorInventory) editorInventory.addEventListener('click', () => {
     ui.toggleEditorInventory();
   });
+  const editorGeo = document.getElementById('editor-geo-btn');
+  if (editorGeo) editorGeo.addEventListener('click', toggleGeoMode);
+  attachGeoDropdowns();
+  attachGeoTextureDropdown();
+  loadTextures();
 
   document.getElementById('back-btn').addEventListener('click', () => {
     hideMapSelection();
@@ -556,8 +1402,42 @@ function init() {
 
   let dragStart = null;
   let dragging = false;
+  let geoPanDrag = null;
+  let geoDrag = null;
+  let geoEdgeDrag = null;
 
   ctx.canvas.addEventListener('mousedown', (e) => {
+    if (state.geoMode) {
+      // LMB: start drawing a new box in the clicked viewport, or
+      // drag an edge of the existing pending box to resize it
+      if (e.button === 0) {
+        const i = Math.floor((e.clientX / window.innerWidth) * 3);
+        if (i >= 0 && i < 3) {
+          e.preventDefault();
+          const edge = findGeoHit(i, e.clientX, e.clientY);
+          if (edge) {
+            geoEdgeDrag = { i, hit: edge, startX: e.clientX, startY: e.clientY, startCenter: { ...pendingGeo.center } };
+          } else if (!pendingGeo) {
+            // no box yet: draw a new one
+            geoDrag = { i, startX: e.clientX, startY: e.clientY };
+          }
+          // with a box drawn, LMB is reserved for editing it (edge drag);
+          // otherwise nothing happens
+        }
+        return;
+      }
+      // RMB: clear the unconfirmed pending box
+      if (e.button === 2) {
+        e.preventDefault();
+        clearPendingBox();
+        return;
+      }
+      if (e.button !== 1) return;
+      e.preventDefault();
+      const i = Math.floor((e.clientX / window.innerWidth) * 3);
+      if (i >= 0 && i < 3) geoPanDrag = { i, startX: e.clientX, startY: e.clientY };
+      return;
+    }
     // build placement: LMB places the current ghost, right-click cancels it
     if (isPlacementOpen()) {
       if (e.button === 0) placeCurrent();
@@ -578,11 +1458,53 @@ function init() {
     dragStart = { x: e.clientX, y: e.clientY };
   });
   ctx.canvas.addEventListener('contextmenu', (e) => {
-    if (isPlacementOpen()) e.preventDefault();
+    if (isPlacementOpen() || state.geoMode) e.preventDefault();
   });
   window.addEventListener('mousemove', (e) => {
     mouseNdc.x = (e.clientX / window.innerWidth) * 2 - 1;
     mouseNdc.y = -(e.clientY / window.innerHeight) * 2 + 1;
+    if (state.geoMode && geoPanDrag) {
+      const dg = geoPanDrag;
+      const cfg = geoConfig[dg.i];
+      const colW = window.innerWidth / 3;
+      const colH = window.innerHeight;
+      const aspect = colW / colH;
+      const halfW = (MAP_SIZE / 2 * 1.1) / (cfg.zoom > 0 ? cfg.zoom : 1);
+      const halfH = halfW / aspect;
+      const worldPerPx = (2 * halfH) / colH;
+      const dx = e.clientX - dg.startX;
+      const dy = e.clientY - dg.startY;
+      if (cfg.view === 'front') {
+        cfg.pan.x -= dx * worldPerPx;
+        cfg.pan.y += dy * worldPerPx;
+      } else if (cfg.view === 'side') {
+        cfg.pan.x += dx * worldPerPx;
+        cfg.pan.y += dy * worldPerPx;
+      } else {
+        cfg.pan.x -= dx * worldPerPx;
+        cfg.pan.y -= dy * worldPerPx;
+      }
+      geoPanDrag.startX = e.clientX;
+      geoPanDrag.startY = e.clientY;
+      return;
+    }
+    if (state.geoMode && geoEdgeDrag) {
+      const i = geoEdgeDrag.i;
+      applyGeoDrag(i, geoEdgeDrag.hit, e.clientX, e.clientY, geoEdgeDrag);
+      return;
+    }
+    if (state.geoMode && geoDrag) {
+      // interactive preview of the pending box during the draw drag
+      const i = geoDrag.i;
+      const rect = parseGeoRect(i, geoDrag.startX, geoDrag.startY, e.clientX, e.clientY);
+      const snapped = snapRect(i, rect);
+      const ext = rectExtents(snapped);
+      if (ext[0] > 0.1 && ext[1] > 0.1) {
+        const box = pendingBoxFromRect(snapped, rect.view);
+        if (box) { pendingGeo = { center: box.center, size: box.size, texture: geoTexture }; placePendingBox(); }
+      } else { pendingGeo = null; clearGeoPreview(); }
+      return;
+    }
     if (ui.isGrabbed()) {
       // grabbed: free mouselook (pointer lock preferred, fallback to delta)
       const dx = e.movementX ?? (e.clientX - dragStart.x);
@@ -598,6 +1520,25 @@ function init() {
     dragStart = { x: e.clientX, y: e.clientY };
   });
   window.addEventListener('mouseup', (e) => {
+    if (geoPanDrag) { geoPanDrag = null; return; }
+    if (state.geoMode && geoEdgeDrag) {
+      geoEdgeDrag = null;
+      return;
+    }
+    if (state.geoMode && geoDrag) {
+      const i = geoDrag.i;
+      // drawing a NEW box deletes any previous unconfirmed box
+      clearPendingBox();
+      const rect = parseGeoRect(i, geoDrag.startX, geoDrag.startY, e.clientX, e.clientY);
+      const snapped = snapRect(i, rect);
+      const ext = rectExtents(snapped);
+      const box = ext[0] > 0.1 && ext[1] > 0.1 ? pendingBoxFromRect(snapped, rect.view) : null;
+      if (box) pendingGeo = { center: box.center, size: box.size, texture: geoTexture };
+      else pendingGeo = null;
+      placePendingBox();
+      geoDrag = null;
+      return;
+    }
     // A small drag = a click: in the map editor, click an NPC to edit it
     if (!isPlacementOpen() && state.editorMode && dragging && dragStart &&
         Math.hypot(e.clientX - dragStart.x, e.clientY - dragStart.y) < 5) {
@@ -634,8 +1575,19 @@ function init() {
     dragging = false; dragStart = null;
   });
   ctx.canvas.addEventListener('wheel', (e) => {
+    if (state.geoMode) {
+      const i = Math.floor((e.clientX / window.innerWidth) * 3);
+      if (i >= 0 && i < 3) {
+        const cfg = geoConfig[i];
+        const factor = e.deltaY < 0 ? 1.15 : 1 / 1.15;
+        cfg.zoom = THREE.MathUtils.clamp(cfg.zoom * factor, 0.5, 32);
+        refreshGeoLabels();
+        e.preventDefault();
+      }
+      return;
+    }
     state.camDist = THREE.MathUtils.clamp(state.camDist + e.deltaY * controls.camera.wheelZoomSpeed, controls.camera.zoomMin, controls.camera.zoomMax);
-  }, { passive: true });
+  }, { passive: false });
 
   // Keyboard
   // Browser-reserved shortcuts: stop Ctrl+Shift+W (and Ctrl+W) from closing the tab
@@ -647,6 +1599,17 @@ function init() {
   }, true);
   window.addEventListener('keydown', (e) => {
     const k = e.key.toLowerCase();
+    // 📐 geometry preview: ESC exits, all other keys ignored
+    if (state.geoMode) {
+      if (k === 'escape') { exitGeoMode(); return; }
+      if (k === 'd' && e.ctrlKey) {
+        e.preventDefault();
+        commitPendingBox();
+        return;
+      }
+      state.keys.clear();
+      return;
+    }
     // While the NPC editor panels are open, pause game keyboard inputs
     // (movement, hotbar keys, interact, etc.) so typing names doesn't
     // drive the character. ESC still closes the panel.
@@ -903,7 +1866,7 @@ function animate() {
     if (ui) { ui.renderHP(); ui.renderMana(); ui.renderStamina(); ui.renderEffects(); ui.renderXP(); }
   }
 
-  applyPhysics(dt);
+  if (!state.geoMode) applyPhysics(dt);
   updateDoors(dt);
   if (!paused) {
     updateMining(dt);
@@ -946,8 +1909,10 @@ function animate() {
     updateClock();
     if (ui && ui.tickTimeWeatherPanel) ui.tickTimeWeatherPanel();
   }
-  updateCamera(dt);
-  updatePlacement(dt);
+  if (!state.geoMode) {
+    updateCamera(dt);
+    updatePlacement(dt);
+  }
   updateLabels();
   updateInteractPrompt();
   const g = document.getElementById('gold');
@@ -958,12 +1923,18 @@ function animate() {
   const daySeconds = state.ingameTime % INGAME_DAY_SECONDS;
   const engineHours = daySeconds / 3600;
   const day = Math.floor(state.ingameTime / INGAME_DAY_SECONDS) + 1;
-  if (!paused) {
+  if (!paused && !state.geoMode) {
     ctx.sky.update({ timeOfDay: engineHours, day, sunIntensity: 1.6, camera: ctx.camera }, dt);
     ctx.scene.fog.color.copy(ctx.sky.getFogColor());
   }
   updateHitboxDebug();
-  ctx.renderer.render(ctx.scene, ctx.camera);
+  if (state.geoMode) {
+    renderGeoViews();
+  } else {
+    ctx.renderer.setViewport(0, 0, window.innerWidth, window.innerHeight);
+    ctx.renderer.setScissorTest(false);
+    ctx.renderer.render(ctx.scene, ctx.camera);
+  }
 }
 
 init();

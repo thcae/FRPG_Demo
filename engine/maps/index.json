@@ -19,6 +19,11 @@
       "name": "test2",
       "title": "test2",
       "description": "test2"
+    },
+    {
+      "name": "test3",
+      "title": "test3",
+      "description": "test3"
     }
   ]
 }
