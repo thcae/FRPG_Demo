@@ -1,7 +1,7 @@
 {
   "name": "test2",
   "title": "test2",
-  "description": "test2",
+  "description": "",
   "spawn": {
     "x": 0,
     "z": 0
@@ -176,6 +176,7 @@
   ],
   "npcs": [
     {
+      "id": "npc_shop_7",
       "name": "Mira",
       "role": "shop",
       "pos": {
@@ -205,9 +206,11 @@
           "price": 12
         }
       ],
-      "quests": []
+      "quests": [],
+      "gender": "male"
     },
     {
+      "id": "npc_quest_8",
       "name": "Elder Thorne",
       "role": "quest",
       "pos": {
@@ -228,9 +231,34 @@
         }
       ],
       "quests": [
-        "rat-cull",
-        "treasure-haul"
-      ]
+        {
+          "id": "rat-cull",
+          "type": "headhunter",
+          "name": "Rat Cull",
+          "desc": "Kill 3 rats to calm the village.",
+          "target": "rat",
+          "targetItem": null,
+          "count": 3,
+          "item": null,
+          "targetNPC": null,
+          "reward": "bone",
+          "rewardCount": 1
+        },
+        {
+          "id": "treasure-haul",
+          "type": "headhunter",
+          "name": "Treasure Haul",
+          "desc": "Hunt down a rat and loot its goods.",
+          "target": "rat",
+          "targetItem": null,
+          "count": 1,
+          "item": null,
+          "targetNPC": null,
+          "reward": "gold",
+          "rewardCount": 1
+        }
+      ],
+      "gender": "male"
     }
   ],
   "enemies": [],
@@ -556,6 +584,17 @@
       "z": 18,
       "yaw": 0.8,
       "scale": 1
+    }
+  ],
+  "geometry": [
+    {
+      "x": 9,
+      "y": 4,
+      "z": 0,
+      "sx": 6,
+      "sy": 8,
+      "sz": 4,
+      "texture": "stone_tile"
     }
   ]
 }
