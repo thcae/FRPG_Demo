@@ -38,6 +38,7 @@ import { initWeather, updateWeather, clearWeather, getWeatherLabel } from './wea
 let ui = null;
 let currentMapName = null;
 let gameStarted = false;
+let editorLoadedName = null;
 
 /* ---- Geometry preview (📐) ---- */
 const geoConfig = [
@@ -337,6 +338,7 @@ function clearPlacedGeometry() {
   for (const item of placedGeometry) {
     ctx.scene.remove(item.group);
     if (geoPlacedScene) geoPlacedScene.remove(item.group);
+    if (ctx.placedGeometry) ctx.placedGeometry.splice(ctx.placedGeometry.indexOf(item.group), 1);
   }
   placedGeometry.length = 0;
 }
@@ -347,6 +349,19 @@ function makePlacedBox(center, size, texture) {
   group.scale.set(size.x, size.y, size.z);
   ctx.scene.add(group);
   if (state.geoMode && geoPlacedScene) geoPlacedScene.add(group);
+  // 3D collision box (axis-aligned world footprint, scaled with the box)
+  group.userData.itemId = 'geo';
+  group.userData.dims = null;
+  group.userData.box = {
+    yaw: 0,
+    cx: center.x,
+    cz: center.z,
+    hx: size.x / 2,
+    hz: size.z / 2,
+    bottom: center.y - size.y / 2,
+    top: center.y + size.y / 2,
+  };
+  ctx.placedGeometry.push(group);
   placedGeometry.push({ center: { ...center }, size: { ...size }, texture, group });
 }
 
@@ -825,6 +840,7 @@ function loadEntities(map) {
 async function loadIntoEditor(map) {
   // Load a map payload into the editor (shared by the editor Load modal and the map-selection Edit button)
   clearMapEntities();
+  editorLoadedName = map?.name || null;
   ctx.map = map;
   restorePlacedGeometry(map.geometry);
   const isEditorMap = !!(map.placedBuildings || map.models || map.enemies);
@@ -873,6 +889,7 @@ function enterEditor(mapName = null) {
   const btnMaps = document.getElementById('btn-maps');
   if (btnMaps) btnMaps.style.display = 'none';
   if (mapName) {
+    editorLoadedName = mapName;
     loadEditorMapFile(mapName).then(map => {
       loadIntoEditor(map);
     }).catch(err => {
@@ -897,6 +914,7 @@ function exitEditor() {
   clearMapEntities();   // discard unsaved editor content
   ctx.map = null;
   showMainMenu();
+  editorLoadedName = null;
   const btnMaps = document.getElementById('btn-maps');
   if (btnMaps) btnMaps.style.display = 'none';
   console.log('[engine] map editor exited');
@@ -1195,11 +1213,14 @@ function closeEditorModal() {
 function openEditorSaveModal() {
   const modal = document.getElementById('editor-modal');
   if (!modal) return;
+  const overwrite = editorLoadedName;
   modal.innerHTML = `
     <div class="modal-panel">
       <h3>Save Map</h3>
+      ${overwrite ? `<div class="modal-label">Overwrite currently edited map</div>
+      <label class="modal-check"><input type="checkbox" id="editor-save-overwrite" checked> Overwrite map "${overwrite}"</label>` : ''}
       <div class="modal-label">Name</div>
-      <input type="text" id="editor-save-name" placeholder="map_name" spellcheck="false">
+      <input type="text" id="editor-save-name" placeholder="map_name" spellcheck="false" value="${overwrite || ''}">
       <div class="modal-label">Title</div>
       <input type="text" id="editor-save-title" placeholder="Map title" spellcheck="false">
       <div class="modal-label">Description</div>
@@ -1214,10 +1235,13 @@ function openEditorSaveModal() {
   const nameEl = modal.querySelector('#editor-save-name');
   const titleEl = modal.querySelector('#editor-save-title');
   const descEl = modal.querySelector('#editor-save-desc');
+  const overwriteEl = modal.querySelector('#editor-save-overwrite');
+  if (overwriteEl) nameEl.readOnly = overwriteEl.checked;
+  if (overwriteEl) overwriteEl.addEventListener('change', () => { nameEl.readOnly = overwriteEl.checked; });
   nameEl.focus();
   modal.querySelector('#editor-save-confirm').addEventListener('click', async () => {
-    const raw = (nameEl.value || '').trim();
-    const name = raw.toLowerCase().replace(/[^a-z0-9_-]+/g, '_').replace(/^_+|_+$/g, '');
+    let name = (nameEl.value || '').trim().toLowerCase().replace(/[^a-z0-9_-]+/g, '_').replace(/^_+|_+$/g, '');
+    if (overwriteEl && overwriteEl.checked && overwrite) name = overwrite;
     if (!name) { alert('Enter a valid map name.'); return; }
     const title = (titleEl.value || '').trim() || name;
     const description = (descEl.value || '').trim();
@@ -1226,7 +1250,7 @@ function openEditorSaveModal() {
       await saveMap(name, payload);
       closeEditorModal();
       state.editorSavedName = name;
-      console.log('[engine] map saved:', name);
+      console.log('[engine] map saved:', name, overwriteEl && overwriteEl.checked ? '(overwrite)' : '');
     } catch (err) {
       console.error('[engine] save failed:', err.message);
       alert('Save failed: ' + err.message);

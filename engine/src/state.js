@@ -110,6 +110,7 @@ export const ctx = {
   placedBuildings: [],
   placedModels: [],
   editorEnemies: [],
+  placedGeometry: [],   // committed geometry groups (collision + scene)
   map: null,
 };
 

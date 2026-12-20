@@ -29,6 +29,7 @@ function eachInstance(out) {
   if (ctx.npcs) for (const npc of ctx.npcs) out.push(npc.group);
   if (ctx.enemy) out.push(ctx.enemy.group);
   if (ctx.editorEnemies) for (const enemy of ctx.editorEnemies) out.push(enemy.group);
+  if (ctx.placedGeometry) for (const inst of ctx.placedGeometry) out.push(inst);
   return out;
 }
 
@@ -43,7 +44,7 @@ export function resolveCollisions() {
     // open/swinging doors have no box
     if (ud.itemId === 'prop_door' && (ud.open || Math.abs(ud.swing || 0) > 0.15)) continue;
     // moving instances: refresh their 3D box each frame (they move)
-    refreshBox(inst);
+    if (ud.itemId !== 'geo') refreshBox(inst);
     const boxes = getBoxes(inst);
     const isFloor = ud.itemId === 'tile_floor';
     for (const box of boxes) {
