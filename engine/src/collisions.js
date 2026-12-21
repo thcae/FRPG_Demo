@@ -6,7 +6,7 @@
    the player, and stands on the top of a box when descending onto it.
    ==================================================================== */
 import { ctx, state, PLAYER_HEIGHT } from './state.js';
-import { verticallyOverlaps, pushBox, refreshBox, getBoxes } from './hitbox3d.js';
+import { verticallyOverlaps, pushBox, refreshBox, getBoxes, getCylinder, pushCylinder } from './hitbox3d.js';
 
 
 export const PLAYER_RADIUS = 0.36;
@@ -45,6 +45,15 @@ export function resolveCollisions() {
     if (ud.itemId === 'prop_door' && (ud.open || Math.abs(ud.swing || 0) > 0.15)) continue;
     // moving instances: refresh their 3D box each frame (they move)
     if (ud.itemId !== 'geo') refreshBox(inst);
+    // torso cylinder (man/woman models, NPC figures) — ignore arms
+    const cyl = getCylinder(inst);
+    if (cyl) {
+      const feet = state.pos.y - PLAYER_HEIGHT;
+      const head = state.pos.y;
+      if (!verticallyOverlaps(cyl, feet, head)) continue;
+      pushCylinder(cyl, state.pos, r);
+      continue;
+    }
     const boxes = getBoxes(inst);
     const isFloor = ud.itemId === 'tile_floor';
     for (const box of boxes) {

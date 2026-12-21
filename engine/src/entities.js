@@ -9,7 +9,7 @@ import { respawnPlayerAfterDeath } from './player.js';
 import { attachLabel, removeLabel } from './labels.js';
 import { createStats, lvlPointsFor } from './stats.js';
 import { interruptFromDamage } from './mining.js';
-import { setBox, refreshBox } from './hitbox3d.js';
+import { setBox, refreshBox, setTorsoCylinder } from './hitbox3d.js';
 
 /* ---- enemy definitions come from the loaded map ---- */
 import { normalizeQuest, deserializeQuests } from './quests.js';
@@ -70,6 +70,7 @@ export async function setNPCGender(npc, gender) {
   const child = npc.group.children[0];
   if (child) npc.group.remove(child);
   npc.group.add(newModel);
+  setTorsoCylinder(npc.group);
   npc.gender = gender === 'female' ? 'female' : 'male';
   return npc;
 }
@@ -99,7 +100,7 @@ export async function makeNPC(def) {
   npc.group.position.copy(npc.pos);
   npc.group.position.y = npc.pos.y - npc.height;
   ctx.scene.add(npc.group);
-  setBox(npc.group);
+  setTorsoCylinder(npc.group);
   attachLabel(npc);
   return npc;
 }

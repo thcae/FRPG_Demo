@@ -6,7 +6,7 @@
    player position. Toggled in main.js via `state.debugHitboxes`.
    ==================================================================== */
 import * as THREE from 'three';
-import { getBoxes } from './hitbox3d.js';
+import { getBoxes, getCylinder } from './hitbox3d.js';
 import { ctx, state, GROUND_Y, PLAYER_HEIGHT } from './state.js';
 
 const PLAYER_RADIUS = 0.36;   // matches collisions.js
@@ -45,6 +45,29 @@ function boxEdges(box, color) {
   return new THREE.LineSegments(geo, mat);
 }
 
+function cylinderEdges(cyl, color) {
+  const pts = [];
+  const segments = 24;
+  const r = cyl.radius;
+  const cx = cyl.cx, cz = cyl.cz;
+  for (let i = 0; i < segments; i++) {
+    const a0 = (i / segments) * Math.PI * 2;
+    const a1 = ((i + 1) / segments) * Math.PI * 2;
+    const x0 = cx + Math.cos(a0) * r, z0 = cz + Math.sin(a0) * r;
+    const x1 = cx + Math.cos(a1) * r, z1 = cz + Math.sin(a1) * r;
+    pts.push(new THREE.Vector3(x0, cyl.bottom, z0), new THREE.Vector3(x1, cyl.bottom, z1));
+    pts.push(new THREE.Vector3(x0, cyl.top, z0), new THREE.Vector3(x1, cyl.top, z1));
+  }
+  for (let i = 0; i < 4; i++) {
+    const a = (i / 4) * Math.PI * 2 + Math.PI / 4;
+    const x = cx + Math.cos(a) * r, z = cz + Math.sin(a) * r;
+    pts.push(new THREE.Vector3(x, cyl.bottom, z), new THREE.Vector3(x, cyl.top, z));
+  }
+  const geo = new THREE.BufferGeometry().setFromPoints(pts);
+  const mat = new THREE.LineBasicMaterial({ color, transparent: true, opacity: 0.9 });
+  return new THREE.LineSegments(geo, mat);
+}
+
 function allInstances() {
   const out = [];
   for (const group of [ctx.firTrees, ctx.oakTrees, ctx.rocks, ctx.ironRocks]) {
@@ -65,16 +88,16 @@ function allInstances() {
     if (inst.userData && inst.userData.box) out.push(inst);
   }
   for (const inst of ctx.placedBuildings || []) {
-    if (inst.userData && getBoxes(inst).length) out.push(inst);
+    if (inst.userData && (getBoxes(inst).length || inst.userData.cyl)) out.push(inst);
   }
   for (const inst of ctx.placedModels || []) {
-    if (inst.userData && inst.userData.box) out.push(inst);
+    if (inst.userData && (inst.userData.box || inst.userData.cyl)) out.push(inst);
   }
   for (const chest of ctx.chests || []) {
     if (chest.group && chest.group.userData.box) out.push(chest.group);
   }
   for (const npc of ctx.npcs || []) {
-    if (npc.group && npc.group.userData.box) out.push(npc.group);
+    if (npc.group && (npc.group.userData.box || npc.group.userData.cyl)) out.push(npc.group);
   }
   if (ctx.enemy) out.push(ctx.enemy.group);
   for (const enemy of ctx.editorEnemies || []) out.push(enemy.group);
@@ -97,23 +120,27 @@ export function updateHitboxDebug() {
   group.renderOrder = 999;
   for (const inst of allInstances()) {
     const color = inst.userData && inst.userData.itemId ? 0xffa040 : 0xff5555;
+    const cyl = getCylinder(inst);
+    if (cyl) {
+      group.add(cylinderEdges(cyl, color));
+      continue;
+    }
     for (const box of getBoxes(inst)) {
       const cuboid = boxEdges(box, color);
       group.add(cuboid);
     }
   }
   // player hitbox (cuboid) at the player position
-  const playerBox = {
+  const playerCylinder = {
     yaw: 0,
     cx: state.pos.x,
     cz: state.pos.z,
-    hx: PLAYER_RADIUS,
-    hz: PLAYER_RADIUS,
+    radius: PLAYER_RADIUS,
     bottom: state.pos.y - PLAYER_HEIGHT,
     top: state.pos.y,
   };
-  const playerCuboid = boxEdges(playerBox, 0x55ddff);
-  group.add(playerCuboid);
+  const playerCyl = cylinderEdges(playerCylinder, 0x55ddff);
+  group.add(playerCyl);
   ctx.hitboxDebug = group;
   ctx.scene.add(group);
 }

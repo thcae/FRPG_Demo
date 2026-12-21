@@ -11,7 +11,7 @@ import { loadGLB } from './world.js';
 import { GLTFLoader } from 'three/addons/GLTFLoader.js';
 import { makeEnemy, makeNPC, makeChest } from './entities.js';
 import { makeDoorInstance, DOOR_OPEN_ANGLE } from './doors.js';
-import { setBox, setBoxMulti } from './hitbox3d.js';
+import { setBox, setBoxMulti, setTorsoCylinder } from './hitbox3d.js';
 import { attachOvenLabel } from './labels.js';
 
 const TILE_SIZE = 2.0;
@@ -612,7 +612,7 @@ export function placeCurrent() {
     real.position.set(x, y, z);
     real.rotation.y = placementRotation;
     real.userData = { itemId: ghostItem, kind: 'model', height: heightFor(ghostItem), top: topFor(ghostItem) };
-    setBox(real);
+    setTorsoCylinder(real);
     ctx.scene.add(real);
     ctx.placedModels = ctx.placedModels || [];
     ctx.placedModels.push(real);
@@ -760,7 +760,7 @@ export function loadModel(itemId, x, y, z, yaw = 0) {
   inst.position.set(x, y, z);
   inst.rotation.y = yaw;
   inst.userData = { itemId, kind: 'model', height: heightFor(itemId), top: topFor(itemId) };
-  setBox(inst);
+  setTorsoCylinder(inst);
   ctx.scene.add(inst);
   ctx.placedModels = ctx.placedModels || [];
   ctx.placedModels.push(inst);

@@ -71,6 +71,11 @@ export function refreshBox(inst) {
     refreshBoxes(inst);
     return;
   }
+  if (ud.cyl) {
+    const radius = ud.cyl.radius;
+    inst.userData.cyl = torsoCylinderOf(inst, radius);
+    return;
+  }
   const dims = inst.userData && inst.userData.dims;
   if (dims) {
     inst.userData.box = worldBoxFor(dims, inst);
@@ -145,4 +150,61 @@ export function refreshBoxes(inst) {
   if (!defs) return;
   ud.boxes = defs.map((d) => worldBoxFor(d, inst));
   ud.box = ud.boxes[0];
+}
+
+/* ------------------------------------------------------------------
+   Torso cylinder for the male/female base models (and NPC figures).
+   A slender cylinder around the torso that ignores the arms — the
+   arms stick out sideways of the body, so a small radius keeps the
+   hitbox clear of them.
+   dims: { radius, bottomLocal, height } (local, scaled by inst).
+   The world cylinder is axis-aligned in x/z (yaw-independent).
+   ------------------------------------------------------------------ */
+
+// Build and store the torso cylinder on an instance.
+// Radius default is 0.28 (torso ~0.5 wide, arms ignored).
+export function torsoCylinderOf(inst, radius = 0.28) {
+  if (!inst) return null;
+  const box = new THREE.Box3().setFromObject(inst);
+  if (box.isEmpty()) return null;
+  const yaw = inst.rotation.y || 0;
+  return {
+    yaw,
+    cx: (box.min.x + box.max.x) / 2,
+    cz: (box.min.z + box.max.z) / 2,
+    radius,
+    bottom: box.min.y,
+    top: box.max.y,
+  };
+}
+
+export function setTorsoCylinder(inst, radius = 0.28) {
+  if (!inst) return null;
+  const cyl = torsoCylinderOf(inst, radius);
+  if (!cyl) return null;
+  inst.userData.cyl = cyl;
+  inst.userData.box = null;
+  inst.userData.dims = null;
+  return cyl;
+}
+
+// Return the world cylinder stored on an instance, or null.
+export function getCylinder(inst) {
+  const ud = inst && inst.userData;
+  return ud && ud.cyl ? ud.cyl : null;
+}
+
+// Push the player (feet/head) out of a torso cylinder (horizontal only).
+export function pushCylinder(cyl, pos, r) {
+  if (!cyl) return;
+  const dx = pos.x - cyl.cx;
+  const dz = pos.z - cyl.cz;
+  const dist = Math.hypot(dx, dz);
+  const min = cyl.radius + r;
+  if (dist >= min) return;
+  const push = min - dist;
+  const nx = dist > 0.0001 ? dx / dist : 0;
+  const nz = dist > 0.0001 ? dz / dist : 1;
+  pos.x += nx * push;
+  pos.z += nz * push;
 }
