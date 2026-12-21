@@ -182,78 +182,65 @@ function makeGrassMaterial(shared) {
   });
 }
 
-export function loadGrass() {
+export function loadBrush(defs) {
   if (!ctx.sky || !ctx.sky.shared) return null;
-
+  if (!defs || !defs.length) return null;
+  clearBrush();
   const shared = ctx.sky.shared;
-  const COUNT = 5200;
-  const half = MAP_SIZE / 2;
 
-  // Three clump-density variants: light (~8 blades), medium (~12), dense (~16)
-  const variants = [
-    { blades: 8,  max: 1800, name: 'grass:light' },
-    { blades: 12, max: 2200, name: 'grass:medium' },
-    { blades: 16, max: 1800, name: 'grass:dense' },
-  ];
-  const meshes = [];
-  const variantMesh = new Map();
-  for (const v of variants) {
-    const geo = buildClumpGeometry(v.blades);
-    const mesh = new THREE.InstancedMesh(geo, makeGrassMaterial(shared), v.max);
-    variantMesh.set(v.blades, mesh);
-    meshes.push(mesh);
+  // group defs by blade-count variant (light/medium/dense)
+  const byBlades = new Map();
+  for (const d of defs) {
+    const blades = d.blades || 12;
+    if (!byBlades.has(blades)) byBlades.set(blades, []);
+    byBlades.get(blades).push(d);
   }
 
-  // Randomly assign each clump to a variant, with a spread so clumps vary
   const matrix = new THREE.Matrix4();
   const position = new THREE.Vector3();
   const rotation = new THREE.Quaternion();
   const scl = new THREE.Vector3();
+  const meshes = [];
 
-  let placedPer = new Map();
-  for (const v of variants) placedPer.set(v.blades, 0);
-
-  for (let i = 0; i < COUNT; i++) {
-    const x = (Math.random() * 2 - 1) * half;
-    const z = (Math.random() * 2 - 1) * half;
-    if (Math.abs(x) > half - 40 || Math.abs(z) > half - 40) continue;
-    // random clump density: ~30% light, ~45% medium, ~25% dense
-    const roll = Math.random();
-    const blades = roll < 0.30 ? 8 : (roll < 0.75 ? 12 : 16);
-    const mesh = variantMesh.get(blades);
-    const placed = placedPer.get(blades);
-    if (placed >= (blades === 8 ? 1800 : blades === 12 ? 2200 : 1800)) continue;
-
-    const yaw = Math.random() * Math.PI * 2;
-    const s = 0.72 + Math.random() * 0.82;
-    rotation.setFromAxisAngle(new THREE.Vector3(0, 1, 0), yaw);
-    position.set(x, GROUND_Y, z);
-    scl.set(s, s * 0.9, s);
-    matrix.compose(position, rotation, scl);
-    mesh.setMatrixAt(placed, matrix);
-    const tint = 0.45 + Math.random() * 0.55;
-    mesh.setColorAt(placed, new THREE.Color().setRGB(tint, tint * 1.05, tint * 0.85));
-    placedPer.set(blades, placed + 1);
-  }
-
-  for (const v of variants) {
-    const mesh = variantMesh.get(v.blades);
-    const placed = placedPer.get(v.blades);
-    mesh.count = placed;
+  for (const [blades, list] of byBlades) {
+    const geo = buildClumpGeometry(blades);
+    const mesh = new THREE.InstancedMesh(geo, makeGrassMaterial(shared), list.length);
+    for (let i = 0; i < list.length; i++) {
+      const d = list[i];
+      const yaw = d.yaw !== undefined ? d.yaw : Math.random() * Math.PI * 2;
+      const s = d.scale || 1;
+      rotation.setFromAxisAngle(new THREE.Vector3(0, 1, 0), yaw);
+      position.set(d.x, (d.y !== undefined ? d.y : GROUND_Y), d.z);
+      scl.set(s, s * 0.9, s);
+      matrix.compose(position, rotation, scl);
+      mesh.setMatrixAt(i, matrix);
+      const tint = 0.45 + Math.random() * 0.55;
+      mesh.setColorAt(i, new THREE.Color().setRGB(tint, tint * 1.05, tint * 0.85));
+    }
     mesh.instanceMatrix.needsUpdate = true;
     if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
-    mesh.name = v.name;
+    mesh.name = `grass:brush:${blades}`;
     mesh.frustumCulled = false;
     mesh.renderOrder = 2;
     mesh.castShadow = true;
     mesh.receiveShadow = true;
     ctx.scene.add(mesh);
+    meshes.push(mesh);
   }
-
-  ctx.grass = meshes;
+  ctx.brush = meshes;
   return meshes;
 }
 
+export function clearBrush() {
+  if (!ctx.brush) return;
+  for (const mesh of ctx.brush) {
+    ctx.scene.remove(mesh);
+    mesh.geometry.dispose();
+    if (mesh.material) mesh.material.dispose();
+  }
+  ctx.brush = null;
+}
+
 export function updateGrass(dt) {
-  return ctx.grass;
+  return ctx.brush;
 }

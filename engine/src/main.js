@@ -11,7 +11,7 @@ import { controls } from './controls.js';
 import { createUI } from './ui.js';
 import { ctx, state, xpForLevel, TIME_SCALE, INGAME_DAY_SECONDS, INGAME_DAY_HOURS, PLAYER_HEIGHT, MAP_SIZE } from './state.js';
 import { createTerrain, buildProceduralHero, loadPlayerModel } from './world.js';
-import { loadGrass, updateGrass } from './grass.js';
+import { loadBrush, clearBrush, updateGrass } from './grass.js';
 import { applyPhysics, reset } from './player.js';
 import { useHeldEquipment, hotbarAction } from './equipment.js';
 import { loadEnemyAndNPCs, updateEnemy, updateNPC, respawnEnemy, loadChests, removeChest } from './entities.js';
@@ -806,6 +806,9 @@ function clearMapEntities() {
   ctx.treeRespawns = [];
   clearParticles();
   clearWeather();
+  brushPreview.length = 0;
+  brushClumps.length = 0;
+  clearBrush();
   if (ui) {
     if (ui.isNPCOpen()) ui.closeNPCPanel();
     if (ui.isChestOpen()) ui.closeChestPanel();
@@ -832,6 +835,7 @@ function loadEntities(map) {
     loadEditorModels(map);
   }
   restorePlacedGeometry(map.geometry);
+  loadBrushFromMap(map);
   state.enemyRespawnTimer = 0;
   console.log('[engine] entities loaded for', map.name, '— enemy/NPCs/chests/trees/rocks/ores/workbenches/ovens placed');
 }
@@ -843,6 +847,7 @@ async function loadIntoEditor(map) {
   editorLoadedName = map?.name || null;
   ctx.map = map;
   restorePlacedGeometry(map.geometry);
+  loadBrushFromMap(map);
   const isEditorMap = !!(map.placedBuildings || map.models || map.enemies);
   let n = 0, m = 0;
   if (isEditorMap) {
@@ -903,6 +908,8 @@ function enterEditor(mapName = null) {
 }
 
 function exitEditor() {
+  if (state.brushMode) exitBrushMode();
+  if (state.geoMode) exitGeoMode();
   const overlay = document.getElementById('editor-overlay');
   if (overlay) overlay.classList.remove('show');
   closeEditorModal();
@@ -926,6 +933,7 @@ function getHintEl() { return document.getElementById('editor-overlay')?.querySe
 
 function enterGeoMode() {
   if (state.geoMode) return;
+  if (state.brushMode) exitBrushMode();
   // read-only: no placement, no NPC/enemy editing, fly paused
   if (isPlacementOpen()) exitPlacement();
   if (ui) {
@@ -968,6 +976,268 @@ function exitGeoMode() {
 function toggleGeoMode() {
   if (state.geoMode) exitGeoMode();
   else enterGeoMode();
+}
+
+/* ---- Brush mode (🖌): paint grass clumps onto the map geometry ---- */
+const brushRaycaster = new THREE.Raycaster();
+let brushGhost = null;           // ghost circle showing the brush footprint
+let brushLastClient = { x: window.innerWidth / 2, y: window.innerHeight / 2 };
+let brushPreview = [];           // uncommitted preview clumps (live stroke)
+const brushClumps = [];          // committed brushed clumps: {x,y,z,scale,blades,yaw}
+let brushDrag = null;
+let brushLastPaint = null;
+const BRUSH_SHADERS = [
+  { name: 'grass', label: 'Grass' },
+];
+let brushShader = 'grass';
+const brushConfig = { size: 4.0, count: 40, scale: 1.0, variant: 'auto' };
+
+function pickBrushBlades(variant) {
+  if (variant === 'auto') {
+    const roll = Math.random();
+    return roll < 0.30 ? 8 : (roll < 0.75 ? 12 : 16);
+  }
+  return parseInt(variant, 10) || 12;
+}
+
+function brushSurfacePoint(clientX, clientY) {
+  const ndc = new THREE.Vector2((clientX / window.innerWidth) * 2 - 1, -(clientY / window.innerHeight) * 2 + 1);
+  brushRaycaster.setFromCamera(ndc, ctx.camera);
+  const ignore = new Set([...(ctx.brush || [])]);
+  if (brushGhost) ignore.add(brushGhost);
+  // entities (player, NPCs, chests, enemies, trees, rocks, workbenches, ovens)
+  // are excluded — only the geometry (terrain, placed boxes, buildings, models) counts
+  for (const root of [ctx.playerGroup, ctx.enemy && ctx.enemy.group, ...(ctx.npcs || []).map(n => n.group),
+                     ...(ctx.chests || []).map(c => c.group), ...(ctx.editorEnemies || []).map(e => e.group),
+                     ctx.firTrees, ctx.oakTrees, ctx.rocks, ctx.ironRocks,
+                     ...Object.values(ctx.oreRocks || {}), ...(ctx.workbenches || []), ...(ctx.smithyOvens || [])]) {
+    if (root) ignore.add(root);
+  }
+  const hits = brushRaycaster.intersectObjects(ctx.scene.children, true);
+  const hit = hits.find(h => {
+    if (ignore.has(h.object)) return false;
+    let o = h.object;
+    while (o) {
+      if (ignore.has(o)) return false;
+      o = o.parent;
+    }
+    return true;
+  });
+  if (!hit) return null;
+  return hit.point;
+}
+
+function refreshBrushLabel() {
+  const btn = document.getElementById('brush-shader-btn');
+  const t = BRUSH_SHADERS.find(x => x.name === brushShader);
+  if (btn) btn.textContent = t ? t.label : 'Grass';
+}
+
+function refreshBrushSettings() {
+  const sizeEl = document.getElementById('brush-size');
+  const countEl = document.getElementById('brush-count');
+  const scaleEl = document.getElementById('brush-scale');
+  const variantEl = document.getElementById('brush-variant');
+  if (sizeEl) brushConfig.size = parseFloat(sizeEl.value);
+  if (countEl) brushConfig.count = parseInt(countEl.value, 10);
+  if (scaleEl) brushConfig.scale = parseFloat(scaleEl.value);
+  if (variantEl) brushConfig.variant = variantEl.value;
+  const sizeVal = document.getElementById('brush-size-val');
+  const countVal = document.getElementById('brush-count-val');
+  const scaleVal = document.getElementById('brush-scale-val');
+  if (sizeVal) sizeVal.textContent = `${brushConfig.size.toFixed(1)}m`;
+  if (countVal) countVal.textContent = `${brushConfig.count}`;
+  if (scaleVal) scaleVal.textContent = `${brushConfig.scale.toFixed(1)}×`;
+  if (state.brushMode) updateBrushGhost(brushLastClient.x, brushLastClient.y);
+}
+
+function buildBrushDropdown() {
+  const dd = document.getElementById('brush-dropdown');
+  if (!dd) return;
+  dd.innerHTML = BRUSH_SHADERS.map(t =>
+    `<button class="brush-item${brushShader === t.name ? ' active' : ''}" data-shader="${t.name}"><span class="geo-label-text">${t.label}</span></button>`).join('');
+}
+
+function updateBrushPanel() {
+  const panel = document.getElementById('brush-panel');
+  if (panel) panel.classList.toggle('show', state.brushMode);
+  refreshBrushLabel();
+  buildBrushDropdown();
+  refreshBrushSettings();
+}
+
+function loadBrushFromMap(map) {
+  const defs = (map && map.brush) || [];
+  brushClumps.length = 0;
+  for (const d of defs) {
+    brushClumps.push({ x: d.x || 0, y: d.y || 0, z: d.z || 0, scale: d.scale || 1, blades: d.blades || 12, yaw: d.yaw || 0 });
+  }
+  loadBrush(brushClumps);
+}
+
+const BRUSH_MAX_CLUMPS = 4000;
+
+function ensureBrushGhost() {
+  if (brushGhost) return brushGhost;
+  const group = new THREE.Group();
+  const disc = new THREE.Mesh(
+    new THREE.CircleGeometry(1, 48),
+    new THREE.MeshBasicMaterial({ color: 0xf3d98c, transparent: true, opacity: 0.16, side: THREE.DoubleSide, depthWrite: false })
+  );
+  disc.rotation.x = -Math.PI / 2;
+  const ring = new THREE.Mesh(
+    new THREE.RingGeometry(0.9, 1.0, 48),
+    new THREE.MeshBasicMaterial({ color: 0xf3d98c, transparent: true, opacity: 0.75, side: THREE.DoubleSide, depthWrite: false })
+  );
+  ring.rotation.x = -Math.PI / 2;
+  group.add(disc);
+  group.add(ring);
+  group.visible = false;
+  group.renderOrder = 5;
+  ctx.scene.add(group);
+  brushGhost = group;
+  return group;
+}
+
+function updateBrushGhost(clientX, clientY) {
+  const ghost = ensureBrushGhost();
+  brushLastClient = { x: clientX, y: clientY };
+  const hit = brushSurfacePoint(clientX, clientY);
+  if (!hit) { ghost.visible = false; return; }
+  // is this spot blocked (already brushed)?
+  const existing = brushClumps.concat(brushPreview);
+  const radius = brushConfig.size;
+  const blocked = existing.length >= BRUSH_MAX_CLUMPS
+    || existing.some(c => Math.hypot(c.x - hit.x, c.z - hit.z) < radius * 0.9);
+  ghost.visible = true;
+  ghost.position.copy(hit);
+  ghost.position.y += 0.12;
+  ghost.scale.set(radius, 1, radius);
+  const color = blocked ? 0xb0b0a8 : 0xf3d98c;
+  ghost.children[0].material.color.set(color);
+  ghost.children[1].material.color.set(color);
+}
+
+function removeBrushGhost() {
+  if (!brushGhost) return;
+  ctx.scene.remove(brushGhost);
+  brushGhost.children.forEach(c => { c.geometry.dispose(); c.material.dispose(); });
+  brushGhost = null;
+}
+
+function paintBrushAt(clientX, clientY, preview = false) {
+  const hit = brushSurfacePoint(clientX, clientY);
+  if (!hit) return false;
+  const radius = brushConfig.size;
+  const count = brushConfig.count;
+  const scale = brushConfig.scale;
+  const center = hit;
+  // no painting onto surfaces that already carry a brush — skip the stroke
+  const existing = (preview ? brushClumps.concat(brushPreview) : brushClumps);
+  if (existing.length >= BRUSH_MAX_CLUMPS) return false;
+  if (existing.some(c => Math.hypot(c.x - center.x, c.z - center.z) < radius * 0.9)) return false;
+  const defs = [];
+  for (let i = 0; i < count; i++) {
+    const angle = Math.random() * Math.PI * 2;
+    const dist = Math.sqrt(Math.random()) * radius;
+    const x = center.x + Math.cos(angle) * dist;
+    const z = center.z + Math.sin(angle) * dist;
+    const blades = pickBrushBlades(brushConfig.variant);
+    defs.push({ x, y: center.y, z, scale: scale * (0.72 + Math.random() * 0.82), blades, yaw: Math.random() * Math.PI * 2 });
+  }
+  if (preview) {
+    brushPreview.push(...defs);
+    loadBrush(brushClumps.concat(brushPreview));
+  } else {
+    brushClumps.push(...defs);
+    loadBrush(brushClumps);
+  }
+  return true;
+}
+
+function clearBrushClumps() {
+  brushClumps.length = 0;
+  clearBrush();
+}
+
+function enterBrushMode() {
+  if (state.brushMode) return;
+  if (state.geoMode) exitGeoMode();
+  if (isPlacementOpen()) exitPlacement();
+  if (ui) {
+    if (ui.isBuildOpen()) ui.closeBuildPanel();
+    if (ui.isNPCOpen()) ui.closeNPCPanel();
+    if (ui.isChestOpen()) ui.closeChestPanel();
+    if (ui.isSmithyOpen()) ui.closeSmithyPanel();
+    if (ui.isCraftingOpen()) ui.closeCraftingPanel();
+    if (ui.isNPCEditorOpen()) ui.closeNPCEditorPanel();
+    if (ui.isEnemyEditorOpen()) ui.closeEnemyEditorPanel();
+    if (ui.isChestEditorOpen()) ui.closeChestEditorPanel();
+    if (ui.isEditorInventoryOpen()) ui.closeEditorInventoryPanel();
+  }
+  state.brushMode = true;
+  ensureBrushGhost();
+  updateBrushPanel();
+  const hint = getHintEl();
+  if (hint) hint.textContent = 'brush · LMB drag: paint grass · move along the surface · scroll: zoom · click 🖌 / ESC to exit';
+  console.log('[engine] brush mode on — paint grass on the geometry');
+}
+
+function exitBrushMode() {
+  if (!state.brushMode) return;
+  state.brushMode = false;
+  brushDrag = null;
+  brushLastPaint = null;
+  removeBrushGhost();
+  const panel = document.getElementById('brush-panel');
+  if (panel) panel.classList.remove('show');
+  closeBrushDropdown();
+  const hint = getHintEl();
+  if (hint && state.editorMode) hint.innerHTML = 'SPACE up &nbsp;·&nbsp; CTRL down &nbsp;·&nbsp; SHIFT faster &nbsp;·&nbsp; W A S D move &nbsp;·&nbsp; F build &nbsp;·&nbsp; click NPC to edit &nbsp;·&nbsp; ESC exit';
+  console.log('[engine] brush mode off');
+}
+
+function toggleBrushMode() {
+  if (state.brushMode) exitBrushMode();
+  else enterBrushMode();
+}
+
+function closeBrushDropdown() {
+  const dd = document.getElementById('brush-dropdown');
+  if (dd) dd.classList.remove('show');
+}
+
+function attachBrushPanel() {
+  const shaderBtn = document.getElementById('brush-shader-btn');
+  const dropdown = document.getElementById('brush-dropdown');
+  if (shaderBtn && dropdown) {
+    shaderBtn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      const wasHidden = dropdown.classList.contains('show');
+      closeBrushDropdown();
+      if (!wasHidden) dropdown.classList.add('show');
+    });
+    dropdown.addEventListener('click', (e) => {
+      e.stopPropagation();
+      const item = e.target.closest('.brush-item');
+      if (!item) return;
+      brushShader = item.dataset.shader;
+      refreshBrushLabel();
+      buildBrushDropdown();
+      closeBrushDropdown();
+    });
+  }
+  const sizeEl = document.getElementById('brush-size');
+  const countEl = document.getElementById('brush-count');
+  const scaleEl = document.getElementById('brush-scale');
+  const variantEl = document.getElementById('brush-variant');
+  for (const el of [sizeEl, countEl, scaleEl, variantEl]) {
+    if (!el) continue;
+    el.addEventListener('input', refreshBrushSettings);
+  }
+  const clearBtn = document.getElementById('brush-clear-btn');
+  if (clearBtn) clearBtn.addEventListener('click', () => clearBrushClumps());
+  window.addEventListener('click', () => closeBrushDropdown());
 }
 
 function refreshGeoLabels() {
@@ -1246,7 +1516,7 @@ function openEditorSaveModal() {
     const title = (titleEl.value || '').trim() || name;
     const description = (descEl.value || '').trim();
     try {
-      const payload = serializeEditorMap(name, title, description, snapshotPlacedGeometry());
+      const payload = serializeEditorMap(name, title, description, snapshotPlacedGeometry(), brushClumps);
       await saveMap(name, payload);
       closeEditorModal();
       state.editorSavedName = name;
@@ -1370,7 +1640,7 @@ function init() {
   // Flat, empty test map: checkerboard grid (texture generated once)
   ctx.terrain = createTerrain();
   ctx.scene.add(ctx.terrain);
-  loadGrass();   // instanced grass clumps — one draw call, custom shader
+  // (random grass removed — brushed grass is painted in the map editor only)
 
   // Player group (procedural fallback, then replaced by Blender GLB)
   ctx.playerGroup = new THREE.Group();
@@ -1409,8 +1679,11 @@ function init() {
   });
   const editorGeo = document.getElementById('editor-geo-btn');
   if (editorGeo) editorGeo.addEventListener('click', toggleGeoMode);
+  const editorBrush = document.getElementById('editor-brush-btn');
+  if (editorBrush) editorBrush.addEventListener('click', toggleBrushMode);
   attachGeoDropdowns();
   attachGeoTextureDropdown();
+  attachBrushPanel();
   loadTextures();
 
   document.getElementById('back-btn').addEventListener('click', () => {
@@ -1431,6 +1704,34 @@ function init() {
   let geoEdgeDrag = null;
 
   ctx.canvas.addEventListener('mousedown', (e) => {
+    if (state.brushMode) {
+      if (e.button === 0) {
+        e.preventDefault();
+        brushDrag = { startY: e.clientY };
+        brushPreview = [];
+        updateBrushGhost(e.clientX, e.clientY);
+        paintBrushAt(e.clientX, e.clientY, true);
+        return;
+      }
+      if (e.button === 2) {
+        e.preventDefault();
+        // cancel the uncommitted stroke
+        brushPreview.length = 0;
+        brushDrag = null;
+        loadBrush(brushClumps);
+        return;
+      }
+      // middle-mouse: rotate the camera while brushing
+      if (e.button === 1) {
+        e.preventDefault();
+        dragging = true;
+        dragStart = { x: e.clientX, y: e.clientY };
+        return;
+      }
+      dragging = true;
+      dragStart = { x: e.clientX, y: e.clientY };
+      return;
+    }
     if (state.geoMode) {
       // LMB: start drawing a new box in the clicked viewport, or
       // drag an edge of the existing pending box to resize it
@@ -1482,11 +1783,22 @@ function init() {
     dragStart = { x: e.clientX, y: e.clientY };
   });
   ctx.canvas.addEventListener('contextmenu', (e) => {
-    if (isPlacementOpen() || state.geoMode) e.preventDefault();
+    if (isPlacementOpen() || state.geoMode || state.brushMode) e.preventDefault();
   });
   window.addEventListener('mousemove', (e) => {
     mouseNdc.x = (e.clientX / window.innerWidth) * 2 - 1;
     mouseNdc.y = -(e.clientY / window.innerHeight) * 2 + 1;
+    if (state.brushMode) {
+      if (brushDrag) {
+        // live preview of the stroke while held
+        updateBrushGhost(e.clientX, e.clientY);
+        paintBrushAt(e.clientX, e.clientY, true);
+        return;
+      }
+      // middle-mouse drag (camera rotate): keep the ghost anchored to the
+      // last surface hit instead of following the mouse, then fall through
+      if (!dragging) updateBrushGhost(e.clientX, e.clientY);
+    }
     if (state.geoMode && geoPanDrag) {
       const dg = geoPanDrag;
       const cfg = geoConfig[dg.i];
@@ -1544,6 +1856,16 @@ function init() {
     dragStart = { x: e.clientX, y: e.clientY };
   });
   window.addEventListener('mouseup', (e) => {
+    if (state.brushMode && brushDrag) {
+      // commit the preview stroke
+      if (brushPreview.length) {
+        brushClumps.push(...brushPreview);
+        brushPreview.length = 0;
+        loadBrush(brushClumps);
+      }
+      brushDrag = null;
+      return;
+    }
     if (geoPanDrag) { geoPanDrag = null; return; }
     if (state.geoMode && geoEdgeDrag) {
       geoEdgeDrag = null;
@@ -1632,6 +1954,14 @@ function init() {
         return;
       }
       state.keys.clear();
+      return;
+    }
+    // 🖌 brush mode: ESC exits, all other keys ignored (fly controls still work)
+    if (state.brushMode) {
+      if (k === 'escape') { exitBrushMode(); return; }
+      if (k === ' ') e.preventDefault();
+      // allow fly-mode movement keys to flow through
+      state.keys.add(k);
       return;
     }
     // While the NPC editor panels are open, pause game keyboard inputs

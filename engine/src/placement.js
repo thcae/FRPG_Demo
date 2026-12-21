@@ -768,7 +768,7 @@ export function loadModel(itemId, x, y, z, yaw = 0) {
 }
 
 /* Serialize the placed content into a map payload. */
-export function serializeEditorMap(name, title = '', description = '', geometry = []) {
+export function serializeEditorMap(name, title = '', description = '', geometry = [], brush = []) {
   const buildings = (ctx.placedBuildings || []).map(inst => ({
     itemId: inst.userData?.itemId || null,
     x: inst.position.x,
@@ -874,6 +874,7 @@ export function serializeEditorMap(name, title = '', description = '', geometry 
     workbenches,
     smithyOvens,
     geometry,
+    brush,
   };
 }
 
