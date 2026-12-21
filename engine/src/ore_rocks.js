@@ -5,7 +5,7 @@
    ==================================================================== */
 import * as THREE from 'three';
 import { ctx, TIME_SCALE, INGAME_DAY_SECONDS } from './state.js';
-import { loadGLB } from './world.js';
+import { loadGLB, applyStemBarkTexture } from './world.js';
 import { setBox } from './hitbox3d.js';
 
 /* ---- shared ---- */
@@ -103,6 +103,7 @@ function buildFallbackRock(oreColor, emissive) {
 // Load one grouped cluster of rocks (all instances of one type, one THREE.Group).
 async function loadRockGroup(cfg, entry) {
   const mesh = await loadGLB(cfg.path, ROCK_HEIGHT);
+  if (mesh) await applyStemBarkTexture(mesh, './textures/stone.png', 1.0, /rockcluster/i);
   const defs = resolveDefs(entry);
   const group = new THREE.Group();
   group.name = `${cfg.name}_rocks`;

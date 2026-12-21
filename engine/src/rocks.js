@@ -4,7 +4,7 @@
    ==================================================================== */
 import * as THREE from 'three';
 import { ctx, TIME_SCALE, INGAME_DAY_SECONDS } from './state.js';
-import { loadGLB } from './world.js';
+import { loadGLB, applyStemBarkTexture } from './world.js';
 import { setBox } from './hitbox3d.js';
 
 /* ---- rock definitions come from the loaded map ---- */
@@ -58,6 +58,7 @@ export function updateRocks(dt) {
 export async function loadRocks(map) {
   const defs = map.rocks || [];
   const mesh = await loadGLB('./models/rock.glb', ROCK_HEIGHT);
+  if (mesh) await applyStemBarkTexture(mesh, './textures/stone.png', 1.0, /rockcluster/i);
   const group = new THREE.Group();
   group.name = 'rocks';
 

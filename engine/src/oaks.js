@@ -3,8 +3,8 @@
    Loaded once, cloned into a THREE.Group and placed in the map.
    ==================================================================== */
 import * as THREE from 'three';
-import { ctx, TIME_SCALE, INGAME_DAY_SECONDS } from './state.js';
-import { loadGLB } from './world.js';
+import { ctx, state, TIME_SCALE, INGAME_DAY_SECONDS } from './state.js';
+import { loadGLB, applyStemBarkTexture, applyLeafColors } from './world.js';
 import { setBox } from './hitbox3d.js';
 
 /* ---- oak tree definitions come from the loaded map ---- */
@@ -13,7 +13,7 @@ export const OAK_HEIGHT = 5.0;
 
 /* ---- growth ---- */
 export const GROW_START = 0.15;   // small seed size as a fraction of final scale
-export const GROW_TIME = 3600;     // ingame seconds to reach full size — one ingame hour (3600 ingame s = 900 real s)
+export const GROW_TIME = 3600;  // ingame seconds to reach full size — one ingame hour (3600 ingame s = 900 real s)
 
 /* ---- hitbox base radius (trunk only) ---- */
 export const HITBOX_RADIUS = 0.5;
@@ -41,6 +41,7 @@ function spawnOakTree(inst_def, baseMesh) {
   inst.userData.targetScale = targetScale;
   inst.userData.growth = 0;
   inst.userData.delay = Math.random() * 4;
+  inst.userData.birthTime = state.ingameTime + inst.userData.delay;
   inst.scale.setScalar(targetScale * GROW_START);
   setTrunkBox(inst, HITBOX_RADIUS);
   inst.traverse(o => { if (o.isMesh) { o.castShadow = true; o.receiveShadow = true; } });
@@ -65,11 +66,9 @@ export function updateOakTrees(dt, group) {
     }
   }
   for (const inst of group.children) {
-    if (inst.userData.growth === undefined) inst.userData.growth = 0;
-    if (inst.userData.delay === undefined) inst.userData.delay = 0;
-    if (inst.userData.delay > 0) { inst.userData.delay -= idt; continue; }
-    inst.userData.growth = Math.min(1, inst.userData.growth + idt / GROW_TIME);
-    const t = inst.userData.growth;
+    if (inst.userData.birthTime === undefined) inst.userData.birthTime = state.ingameTime + (inst.userData.delay || 0);
+    const t = Math.max(0, Math.min(1, (state.ingameTime - inst.userData.birthTime) / GROW_TIME));
+    inst.userData.growth = t;
     const s = inst.userData.targetScale * (GROW_START + (1 - GROW_START) * t);
     inst.scale.setScalar(s);
     setTrunkBox(inst, HITBOX_RADIUS);
@@ -80,6 +79,8 @@ export function updateOakTrees(dt, group) {
 export async function loadOakTrees(map) {
   const defs = map.oaks || [];
   const mesh = await loadGLB('./models/oak_tree.glb', OAK_HEIGHT);
+  if (mesh) await applyStemBarkTexture(mesh, './textures/bark_oak.png', 1.0);
+  if (mesh) applyLeafColors(mesh, { 'leaf_dark': 0x2c4a24, 'leaf': 0x44603a, 'leaf_light': 0x5e7a44 });
   const group = new THREE.Group();
   group.name = 'oak_trees';
 
@@ -91,6 +92,7 @@ export async function loadOakTrees(map) {
     inst.userData.targetScale = def.scale;
     inst.userData.growth = 0;
     inst.userData.delay = Math.random() * 4;
+    inst.userData.birthTime = state.ingameTime + inst.userData.delay;
     inst.scale.setScalar(def.scale * GROW_START);
     setTrunkBox(inst, HITBOX_RADIUS);
     inst.traverse(o => { if (o.isMesh) { o.castShadow = true; o.receiveShadow = true; } });
@@ -108,7 +110,7 @@ export async function loadOakTrees(map) {
 function buildFallbackOakTree() {
   const g = new THREE.Group();
   const bark = new THREE.MeshStandardMaterial({ color: 0x4a331f, roughness: 0.85, metalness: 0 });
-  const leaf = new THREE.MeshStandardMaterial({ color: 0x3d6b3a, roughness: 0.75, metalness: 0 });
+  const leaf = new THREE.MeshStandardMaterial({ color: 0x44603a, roughness: 0.75, metalness: 0 });
   const trunk = new THREE.Mesh(new THREE.CylinderGeometry(0.24, 0.32, 2.0, 7), bark);
   trunk.position.y = 1.0;
   trunk.castShadow = true;

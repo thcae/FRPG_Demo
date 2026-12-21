@@ -26,27 +26,46 @@ export function buildProceduralHero() {
 
 /* ---- flat empty terrain ---- */
 export function createTerrain() {
-  // one-time canvas texture, repeated
-  const size = 64;
-  const canvas2 = document.createElement('canvas');
-  canvas2.width = canvas2.height = size;
-  const ctx2 = canvas2.getContext('2d');
-  ctx2.fillStyle = '#2a2133';
-  ctx2.fillRect(0, 0, size, size);
-  ctx2.fillStyle = '#312641';
-  ctx2.fillRect(0, 0, 32, 32);
-  ctx2.fillRect(32, 32, 32, 32);
-  const tex = new THREE.CanvasTexture(canvas2);
-  tex.wrapS = tex.wrapT = THREE.RepeatWrapping;
-  tex.repeat.set(120, 120);
-  tex.colorSpace = THREE.SRGBColorSpace;
-
+  // texture: dirt PNG (repeat-wrapped) — fallback to a canvas checkerboard if the load fails
   const geo = new THREE.PlaneGeometry(MAP_SIZE, MAP_SIZE, 1, 1);
   geo.rotateX(-Math.PI / 2);
-  const mat = new THREE.MeshStandardMaterial({ map: tex, roughness: 0.95, metalness: 0 });
+  const mat = new THREE.MeshStandardMaterial({ roughness: 0.95, metalness: 0, color: 0x2a2133 });
   const mesh = new THREE.Mesh(geo, mat);
   mesh.receiveShadow = true;
   mesh.position.y = GROUND_Y;
+
+  new Promise((res, rej) => {
+    const loader = new THREE.TextureLoader();
+    loader.load('./textures/dirt.png', res, undefined, rej);
+  }).then((tex) => {
+    tex.colorSpace = THREE.SRGBColorSpace;
+    tex.wrapS = tex.wrapT = THREE.RepeatWrapping;
+    tex.repeat.set(120, 120);
+    tex.generateMipmaps = true;
+    const maxAniso = ctx.renderer && ctx.renderer.capabilities ? ctx.renderer.capabilities.getMaxAnisotropy() : 1;
+    tex.anisotropy = maxAniso;
+    mat.map = tex;
+    mat.color.set(0xffffff);
+    mat.needsUpdate = true;
+  }).catch((err) => {
+    const size = 64;
+    const canvas2 = document.createElement('canvas');
+    canvas2.width = canvas2.height = size;
+    const ctx2 = canvas2.getContext('2d');
+    ctx2.fillStyle = '#2a2133';
+    ctx2.fillRect(0, 0, size, size);
+    ctx2.fillStyle = '#312641';
+    ctx2.fillRect(0, 0, 32, 32);
+    ctx2.fillRect(32, 32, 32, 32);
+    const tex = new THREE.CanvasTexture(canvas2);
+    tex.wrapS = tex.wrapT = THREE.RepeatWrapping;
+    tex.repeat.set(120, 120);
+    tex.colorSpace = THREE.SRGBColorSpace;
+    mat.map = tex;
+    mat.color.set(0xffffff);
+    mat.needsUpdate = true;
+    console.warn('[engine] dirt ground texture failed:', err);
+  });
   return mesh;
 }
 
@@ -87,4 +106,68 @@ export async function loadPlayerModel() {
     return true;
   }
   return false;
+}
+
+/* ---- stem (trunk/branch/root) bark texture ---- */
+export async function applyStemBarkTexture(model, textureUrl, tileSize = 1.0, materialPattern = /bark/i) {
+  try {
+    const texture = await new Promise((res, rej) => {
+      const loader = new THREE.TextureLoader();
+      loader.load(textureUrl, res, undefined, rej);
+    });
+    texture.colorSpace = THREE.SRGBColorSpace;
+    texture.wrapS = texture.wrapT = THREE.RepeatWrapping;
+    texture.generateMipmaps = true;
+    const maxAniso = ctx.renderer && ctx.renderer.capabilities ? ctx.renderer.capabilities.getMaxAnisotropy() : 1;
+    texture.anisotropy = maxAniso;
+
+    const triplanar = (mat) => {
+      // world-space triplanar tiling: blend 3 axis samples by world-normal weight —
+      // works on any orientation (sideways branches, roots) without breaking.
+      mat.onBeforeCompile = (shader) => {
+        shader.uniforms.uTileSize = { value: tileSize };
+        shader.vertexShader = 'varying vec3 vTriPlanarWorldPos;\nvarying vec3 vTriPlanarWorldNormal;\n' + shader.vertexShader.replace(
+          '#include <project_vertex>',
+          '#include <project_vertex>\n  vTriPlanarWorldPos = (modelMatrix * vec4(transformed, 1.0)).xyz;\n  vTriPlanarWorldNormal = normalize(mat3(modelMatrix) * objectNormal);'
+        );
+        shader.fragmentShader = 'varying vec3 vTriPlanarWorldPos;\nvarying vec3 vTriPlanarWorldNormal;\nuniform float uTileSize;\n' + shader.fragmentShader.replace(
+          '#include <map_fragment>',
+          `
+          vec3 n3 = normalize(vTriPlanarWorldNormal);
+          float sumN = abs(n3.x) + abs(n3.y) + abs(n3.z);
+          if (sumN < 0.001) sumN = 1.0;
+          vec3 sampleX = textureLod(map, fract(vec2(vTriPlanarWorldPos.z / uTileSize, vTriPlanarWorldPos.y / uTileSize)), 0.0).rgb;
+          vec3 sampleY = textureLod(map, fract(vec2(vTriPlanarWorldPos.x / uTileSize, vTriPlanarWorldPos.z / uTileSize)), 0.0).rgb;
+          vec3 sampleZ = textureLod(map, fract(vec2(vTriPlanarWorldPos.x / uTileSize, vTriPlanarWorldPos.y / uTileSize)), 0.0).rgb;
+          diffuseColor.rgb *= sampleX * (abs(n3.x) / sumN) + sampleY * (abs(n3.y) / sumN) + sampleZ * (abs(n3.z) / sumN);
+          `
+        );
+      };
+      mat.needsUpdate = true;
+    };
+
+    model.traverse(o => {
+      if (!o.isMesh) return;
+      if (!o.material || !materialPattern.test((o.material.name || ''))) return;
+      o.material.map = texture;
+      o.material.color.set(0xffffff);
+      triplanar(o.material);
+    });
+    return true;
+  } catch (err) {
+    console.warn('[engine] stem bark texture failed:', textureUrl, err);
+    return false;
+  }
+}
+
+/* ---- leaf (foliage) colors ---- */
+export function applyLeafColors(model, palette) {
+  model.traverse(o => {
+    if (!o.isMesh) return;
+    if (!o.material || !palette[o.material.name]) return;
+    o.material.map = null;
+    o.material.color.set(palette[o.material.name]);
+    o.material.needsUpdate = true;
+  });
+  return true;
 }
