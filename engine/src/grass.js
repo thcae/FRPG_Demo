@@ -9,6 +9,7 @@
    ================================================================== */
 import * as THREE from 'three';
 import { ctx, MAP_SIZE, GROUND_Y } from './state.js';
+import { getCylinder, torsoCylinderOf } from './hitbox3d.js';
 import { makeMaterial } from './shaders/library.js';
 
 /* ---- clump geometry: tapered, slightly-bent blade quad strips ---- */
@@ -100,6 +101,7 @@ function makeGrassMaterial(shared) {
       attribute float aHeight;
       attribute vec3 aColor;
       attribute float aBend;
+      attribute vec3 aBendDir;   // per-instance: (dirX, dirZ, amount) — blade bend out of a figure's way
       varying vec3 vColor;
       varying vec3 vTint;
       varying vec3 vNormal;
@@ -125,6 +127,11 @@ function makeGrassMaterial(shared) {
         float sway = w * (vHeight * vHeight * 0.38 + vBend * 0.35);
         wp.x += sway * 0.55;
         wp.z += sway * 0.28;
+
+        // blade bend out of a figure's way: base stays in place, tips flex away
+        float bendAmt = aBendDir.z * (vHeight * vHeight * 1.1);
+        wp.x += aBendDir.x * bendAmt;
+        wp.z += aBendDir.y * bendAmt;
 
         // blades always face up — a flat normal drives the diffuse term
         vNormal = vec3(0.0, 1.0, 0.0);
@@ -205,12 +212,27 @@ export function loadBrush(defs) {
   for (const [blades, list] of byBlades) {
     const geo = buildClumpGeometry(blades);
     const mesh = new THREE.InstancedMesh(geo, makeGrassMaterial(shared), list.length);
-    for (let i = 0; i < list.length; i++) {
-      const d = list[i];
-      const yaw = d.yaw !== undefined ? d.yaw : Math.random() * Math.PI * 2;
-      const s = d.scale || 1;
-      rotation.setFromAxisAngle(new THREE.Vector3(0, 1, 0), yaw);
-      position.set(d.x, (d.y !== undefined ? d.y : GROUND_Y), d.z);
+    // origin data for the blade-bend pass (base positions stay in place)
+    mesh.userData.defs = list.map((d) => ({
+      x: d.x, y: (d.y !== undefined ? d.y : GROUND_Y), z: d.z,
+      scale: d.scale || 1, yaw: d.yaw !== undefined ? d.yaw : Math.random() * Math.PI * 2,
+    }));
+    // per-instance bend attribute (dirX, dirZ, amount), zero until the figure pass runs
+    const bend = new THREE.InstancedBufferAttribute(new Float32Array(list.length * 3), 3);
+    mesh.geometry.setAttribute('aBendDir', bend);
+    mesh.userData.bendAttr = bend;
+    // persistent bend state per clump (direction + amount) for smooth recovery
+    mesh.userData.state = {
+      dirX: new Float32Array(list.length),
+      dirZ: new Float32Array(list.length),
+      amount: new Float32Array(list.length),
+    };
+    const defs = mesh.userData.defs;
+    for (let i = 0; i < defs.length; i++) {
+      const d = defs[i];
+      const s = d.scale;
+      rotation.setFromAxisAngle(new THREE.Vector3(0, 1, 0), d.yaw);
+      position.set(d.x, d.y, d.z);
       scl.set(s, s * 0.9, s);
       matrix.compose(position, rotation, scl);
       mesh.setMatrixAt(i, matrix);
@@ -241,6 +263,95 @@ export function clearBrush() {
   ctx.brush = null;
 }
 
+/* ---- bend grass out of man/woman hitboxes ---- */
+// NPC figures + the player are man/woman figures with a torso cylinder
+// (arms ignored). The clump base stays in place; the blades flex away
+// from the cylinder as the figure approaches.
+const GRASS_MARGIN = 0.35;   // extra footprint clearance around the cylinder
+const MAX_BEND_AMOUNT = 1.4; // tips shy away by up to ~1.4 blade-lengths
+
+function figureCylinders() {
+  const cyl = [];
+  for (const npc of ctx.npcs || []) {
+    const c = getCylinder(npc.group);
+    if (c) cyl.push(c);
+  }
+  if (ctx.playerGroup) {
+    const p = torsoCylinderOf(ctx.playerGroup, 0.28);
+    if (p) cyl.push(p);
+  }
+  return cyl;
+}
+
 export function updateGrass(dt) {
+  if (!ctx.brush) return ctx.brush;
+  const cyls = figureCylinders();
+
+  for (const mesh of ctx.brush) {
+    const defs = mesh.userData.defs;
+    const attr = mesh.userData.bendAttr;
+    const st = mesh.userData.state;
+    if (!defs || !attr || !st) continue;
+    const arr = attr.array;
+    for (let i = 0; i < defs.length; i++) {
+      const d = defs[i];
+      // target bend (outward direction + strength from figures)
+      let dirX = 0, dirZ = 0, amount = 0;
+      for (const cyl of cyls) {
+        const dx = d.x - cyl.cx, dz = d.z - cyl.cz;
+        const dist = Math.hypot(dx, dz);
+        const need = cyl.radius + GRASS_MARGIN;
+        if (dist < need) {
+          const strength = 1 - dist / need;         // 1 at center → 0 at edge
+          const nx = dist > 0.0001 ? dx / dist : 1;
+          const nz = dist > 0.0001 ? dz / dist : 0;
+          dirX += nx * strength;
+          dirZ += nz * strength;
+          amount = Math.max(amount, strength);
+        }
+      }
+      // target direction: outward from the figure while it is nearby; otherwise keep
+      // the last meaningful direction (the tips stay flexed until the amount fades)
+      const mag = Math.hypot(dirX, dirZ);
+      let targetDirX = 0, targetDirZ = 0;
+      if (mag > 0.0001 && amount > 0) {
+        targetDirX = dirX / mag; targetDirZ = dirZ / mag;
+      }
+      const target = amount * MAX_BEND_AMOUNT;
+
+      // ease direction slowly toward the target — never snaps sideways; when the
+      // figure has left, the stored direction is kept so the tips keep flexing
+      // until the amount fades
+      let dirX2, dirZ2;
+      if (mag > 0.0001 && amount > 0) {
+        const dirRate = Math.min(1, dt * 2.5);
+        const sDirX = st.dirX[i] + (targetDirX - st.dirX[i]) * dirRate;
+        const sDirZ = st.dirZ[i] + (targetDirZ - st.dirZ[i]) * dirRate;
+        const sMag = Math.hypot(sDirX, sDirZ);
+        dirX2 = sMag > 0.0001 ? sDirX / sMag : st.dirX[i];
+        dirZ2 = sMag > 0.0001 ? sDirZ / sMag : st.dirZ[i];
+      } else {
+        dirX2 = st.dirX[i]; dirZ2 = st.dirZ[i];
+      }
+      const nx = dirX2, nz = dirZ2;
+      const prev = st.amount[i];
+      let cur;
+      if (target >= prev) {
+        // approach — fast ease-in
+        cur = THREE.MathUtils.lerp(prev, target, Math.min(1, dt * 6));
+      } else {
+        // recovery — exponential decay (~10 s time constant)
+        const tau = 10;
+        cur = target + (prev - target) * Math.exp(-dt / tau);
+      }
+
+      st.dirX[i] = nx; st.dirZ[i] = nz; st.amount[i] = cur;
+      const base = i * 3;
+      arr[base] = nx;
+      arr[base + 1] = nz;
+      arr[base + 2] = cur;
+    }
+    attr.needsUpdate = true;
+  }
   return ctx.brush;
 }
