@@ -2500,9 +2500,15 @@ function animate() {
   if (!paused) {
     updateMining(dt);
     if (state.attackCd > 0) state.attackCd -= dt;
+    for (const cd of state.slotCooldown) {
+      if (cd.remaining > 0) {
+        cd.remaining = Math.max(0, cd.remaining - dt);
+        if (cd.remaining === 0) cd.total = 0;
+      }
+    }
     if (ctx.enemy && !state.lvlMode) updateEnemy(ctx.enemy, dt);
   }
-  if (ui) { ui.renderHP(); ui.renderMana(); ui.renderStamina(); ui.renderEffects(); ui.renderXP(); }
+  if (ui) { ui.renderHP(); ui.renderMana(); ui.renderStamina(); ui.renderEffects(); ui.renderXP(); ui.renderHotbar(); }
   // close the NPC window if the player walks out of interaction range
   let activeNPC = ui.isNPCOpen() ? ui.getCurrentNPC() : null;
   if (activeNPC) {

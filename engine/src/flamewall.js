@@ -4,15 +4,13 @@
    Flame handles are reused from fire.js; emitters are disposed on expiry.
    ==================================================================== */
 import * as THREE from 'three';
-import { ctx, state } from './state.js';
+import { ctx, state, FLAME_WALL_DURATION, FLAME_WALL_RADIUS, FLAME_WALL_COOLDOWN, FLAME_WALL_DAMAGE, FLAME_WALL_TICK, flameWallMaxLength } from './state.js';
 import { spawnFire, disposeFire } from './fire.js';
 import { mouseNdc, sampleGroundY } from './placement.js';
+import { selectedSlot } from './ui.js';
+import { killEnemyBody } from './entities.js';
+import { notify } from './resources.js';
 
-export const FLAME_WALL_DURATION = 8;
-export const FLAME_WALL_RADIUS = 1.4;
-export const FLAME_WALL_COOLDOWN = 4;
-export const FLAME_WALL_DAMAGE = 10;
-export const FLAME_WALL_TICK = 0.5;
 
 export function isFlameWallTargeting() { return !!state.flameWallTargeting; }
 
@@ -107,8 +105,16 @@ export function updateFlameWallPreview() {
   const t = state.flameWallTargeting;
   if (!t || t.points.length === 0) { cleanupPreview(); return; }
   const a = t.points[0];
-  const end = mouseGroundHit();
+  let end = mouseGroundHit();
   if (!end) { cleanupPreview(); return; }
+  const maxLen = flameWallMaxLength();
+  const dir = { x: end.x - a.x, z: end.z - a.z };
+  const d = Math.hypot(dir.x, dir.z);
+  if (d > maxLen) {
+    dir.x *= maxLen / d;
+    dir.z *= maxLen / d;
+    end = { x: a.x + dir.x, z: a.z + dir.z };
+  }
   ensurePreview();
   const ay = sampleGroundY(a.x, a.z) + 0.06;
   const ey = sampleGroundY(end.x, end.z) + 0.06;
@@ -132,7 +138,15 @@ function distToSegment(p, a, b) {
 
 function placeFlameWall() {
   const pts = state.flameWallTargeting.points;
-  const a = pts[0], b = pts[1];
+  let a = pts[0], b = pts[1];
+  const maxLen = flameWallMaxLength();
+  const rawDir = { x: b.x - a.x, z: b.z - a.z };
+  const rawDist = Math.hypot(rawDir.x, rawDir.z);
+  if (rawDist > maxLen) {
+    rawDir.x *= maxLen / rawDist;
+    rawDir.z *= maxLen / rawDist;
+    b = { x: a.x + rawDir.x, z: a.z + rawDir.z };
+  }
   const dist = Math.hypot(b.x - a.x, b.z - a.z);
   if (dist < 0.5) {
     state.flameWallTargeting = null;
@@ -165,6 +179,8 @@ function placeFlameWall() {
   };
   state.flameWalls.push(wall);
   state.attackCd = FLAME_WALL_COOLDOWN;
+  const slot = selectedSlot();
+  state.slotCooldown[slot] = { remaining: FLAME_WALL_COOLDOWN, total: FLAME_WALL_COOLDOWN };
   return wall;
 }
 
@@ -178,6 +194,10 @@ export function updateFlameWall(dt) {
       const d = distToSegment(ctx.enemy.pos ?? ctx.enemy, wall.a, wall.b);
       if (d < FLAME_WALL_RADIUS) {
         ctx.enemy.hp = Math.max(0, ctx.enemy.hp - FLAME_WALL_DAMAGE);
+        notify(`<span class="toast-kind">🔥</span> Flame Wall — ${FLAME_WALL_DAMAGE} damage`, true);
+        if (ctx.enemy.hp <= 0) {
+          killEnemyBody(ctx.enemy);
+        }
       }
       wall.tick = FLAME_WALL_TICK;
     }

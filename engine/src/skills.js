@@ -8,6 +8,7 @@
    ==================================================================== */
 import * as THREE from 'three';
 import { ctx, state } from './state.js';
+import { FLAME_WALL_COOLDOWN, FLAME_WALL_DAMAGE, flameWallMaxLength } from './state.js';
 
 /* ---- data: 5 eye trees, 4 upgrades each (2 passive + 2 active) ---- */
 const EYE_SKILL_DEFS = [
@@ -88,6 +89,13 @@ const NODE_DATA = buildNodeData();
 
 /* ---- icon / cost / unlock state ----
  * Passives cost 2 lvl points, actives cost 3. Flame Wall is the fire-right-active node. */
+/* ---- Flame Wall dynamic description (current int, cooldown, damage) ---- */
+function flameWallDesc() {
+  const int = state.playerStats?.intelligence ?? 1;
+  const maxLen = flameWallMaxLength();
+  return `Active — choose 2 points on the ground and create a wall of fire dealing damage. Max length: ${maxLen} units (int ${int} × 0.5, capped 10) · ${FLAME_WALL_COOLDOWN}s cooldown · ${FLAME_WALL_DAMAGE} damage`;
+}
+
 const SKILL_ICONS = {
   fire: '🔥', frost: '❄', arcane: '✦', nature: '🌿', holy: '☀',
 };
@@ -110,7 +118,7 @@ function unlockedSkillsList() {
   for (const key of Object.keys(NODE_DATA)) {
     for (const node of NODE_DATA[key]) {
       if (isSkillUnlocked(node.id)) {
-        out.push({ id: node.id, name: node.name, desc: node.desc, type: node.type, branch: node.branch, level: node.level, eye: key, color: node.color, icon: SKILL_ICONS[key] || '✦' });
+        out.push({ id: node.id, name: node.name, desc: node.id === 'fire-right-active-2' ? flameWallDesc() : node.desc, type: node.type, branch: node.branch, level: node.level, eye: key, color: node.color, icon: SKILL_ICONS[key] || '✦' });
       }
     }
   }
@@ -401,7 +409,7 @@ function updatePanel() {
   name.textContent = p.name;
   type.textContent = p.type.toUpperCase() + ' · ' + selected.tree.def.key.toUpperCase();
   type.style.color = p.type === 'active' ? '#ffe98f' : (p.type === 'root' ? '#f4ecff' : '#9fd8a0');
-  desc.textContent = p.desc;
+  desc.textContent = p.id === 'fire-right-active-2' ? flameWallDesc() : p.desc;
   const costRow = el.querySelector('.skill-panel-cost');
   const unlockBtn = el.querySelector('.skill-panel-unlock');
   const isRoot = p.type === 'root';

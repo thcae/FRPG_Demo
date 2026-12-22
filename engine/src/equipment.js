@@ -55,6 +55,12 @@ function scaledDamage(base) {
   return base + state.playerStats.strength * 2;
 }
 
+/* Record a per-slot cooldown for the currently held hotbar slot. */
+function recordSlotCooldown(cd) {
+  const slot = selectedSlot();
+  state.slotCooldown[slot] = { remaining: cd, total: cd };
+}
+
 /* Activate the currently held equipment. Returns true if the action launched. */
 export function useHeldEquipment() {
   const entry = selectedItem();
@@ -74,6 +80,7 @@ export function useHeldEquipment() {
     const d = enemyDistance();
     if (d > def.range) return false;
     state.attackCd = Math.max(0.05, def.cooldown);
+    recordSlotCooldown(state.attackCd);
     launchAttack(def, Math.max(0, Math.round(def.damage)));
     return true;
   }
@@ -90,6 +97,7 @@ export function useHeldEquipment() {
   if (def.kind === 'ward') {
     addEffect('invincible', 'Ward', '🛡', def.duration);
     state.attackCd = scaledCooldown(def.cooldown);
+    recordSlotCooldown(state.attackCd);
     removeOneItemFromInventory(items.id);
     notify(`🛡 Ward raised — ${def.duration.toFixed(1)}s invulnerable`, true);
     return true;
@@ -102,6 +110,7 @@ export function useHeldEquipment() {
     }
     state.playerHp = Math.min(state.playerMaxHp, state.playerHp + def.amount);
     state.attackCd = scaledCooldown(def.cooldown);
+    recordSlotCooldown(state.attackCd);
     removeOneItemFromInventory(items.id);
     notify(`🧪 ${def.amount} HP restored`, true);
     return true;
@@ -112,6 +121,7 @@ export function useHeldEquipment() {
     const d = enemyDistance();
     if (d > def.range) return false;
     state.attackCd = scaledCooldown(def.cooldown);
+    recordSlotCooldown(state.attackCd);
     launchAttack(def, Math.max(0, Math.round(scaledDamage(def.damage))));
     return true;
   }

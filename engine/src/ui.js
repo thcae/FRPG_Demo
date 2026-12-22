@@ -574,6 +574,35 @@ export function createUI(canvas) {
         if (!badge) { badge = document.createElement('span'); badge.className = 'stack'; cell.appendChild(badge); }
         badge.textContent = `x${stack.count}`;
       } else if (badge) badge.remove();
+
+      // ---- per-slot cooldown overlay ----
+      const cd = state.slotCooldown[i];
+      let overlay = cell.querySelector('.cd-overlay');
+      let timer = cell.querySelector('.cd-time');
+      if (cd && cd.remaining > 0 && cd.total > 0) {
+        const fraction = cd.remaining / cd.total;       // 1 -> 0
+        const coverPct = (1 - fraction) * 100;          // bright region sweeps clockwise
+        if (!overlay) {
+          overlay = document.createElement('div');
+          overlay.className = 'cd-overlay';
+          cell.appendChild(overlay);
+        }
+        if (!timer) {
+          timer = document.createElement('span');
+          timer.className = 'cd-time';
+          cell.appendChild(timer);
+        }
+        overlay.style.background = `conic-gradient(transparent 0% ${coverPct}%, rgba(4, 6, 12, 0.72) ${coverPct}% 100%)`;
+        overlay.style.display = '';
+        timer.textContent = `${cd.remaining.toFixed(1)}`;
+        timer.style.display = '';
+        cell.classList.add('cooling');
+      } else {
+        if (overlay) overlay.remove();
+        if (timer) timer.remove();
+        cell.classList.remove('cooling');
+      }
+
       cell.classList.toggle('selected', i === hotbarSel);
       cell.classList.toggle('filled', !!item);
       cell.draggable = !!item;

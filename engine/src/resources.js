@@ -129,21 +129,28 @@ export function rockYield(type, inst) {
   return { item, qty };
 }
 
-/* ---- toast notification ---- */
+/* ---- toast notification: stack of toasts; new ones push older ones down and they fade slowly ---- */
 export function notify(msg, ok = true) {
-  let toast = document.getElementById('toast');
-  if (!toast) {
-    toast = document.createElement('div');
-    toast.id = 'toast';
-    toast.className = 'toast';
-    document.body.appendChild(toast);
+  let stack = document.getElementById('toast');
+  if (!stack) {
+    stack = document.createElement('div');
+    stack.id = 'toast';
+    document.body.appendChild(stack);
   }
-  toast.innerHTML = msg;
-  toast.style.borderColor = ok ? 'rgba(243,217,140,.6)' : 'rgba(220,90,80,.65)';
-  toast.style.color = ok ? '#f3d98c' : '#ffb3a8';
-  toast.classList.add('show');
-  clearTimeout(toast._t);
-  toast._t = setTimeout(() => toast.classList.remove('show'), 2600);
+  const item = document.createElement('div');
+  item.className = 'toast-item';
+  item.innerHTML = msg;
+  item.style.borderColor = ok ? 'rgba(243,217,140,.6)' : 'rgba(220,90,80,.65)';
+  item.style.color = ok ? '#f3d98c' : '#ffb3a8';
+  stack.insertBefore(item, stack.firstChild);
+  // cap the stack: keep the newest few, drop the oldest at the bottom
+  const MAX_TOASTS = 5;
+  while (stack.children.length > MAX_TOASTS) stack.removeChild(stack.lastElementChild);
+  // each toast is independent: it stays visible briefly, then fades slowly and collapses
+  requestAnimationFrame(() => item.classList.add('show'));
+  const hold = setTimeout(() => item.classList.add('fade'), 3600);
+  const gone = setTimeout(() => item.remove(), 3600 + 2700);
+  item._holdT = hold; item._goneT = gone;
 }
 
 /* ---- interact: cut/mine the target ---- */

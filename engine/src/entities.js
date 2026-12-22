@@ -9,6 +9,7 @@ import { respawnPlayerAfterDeath } from './player.js';
 import { attachLabel, removeLabel } from './labels.js';
 import { createStats, lvlPointsFor } from './stats.js';
 import { interruptFromDamage } from './mining.js';
+import { notify } from './resources.js';
 import { setBox, refreshBox, setTorsoCylinder } from './hitbox3d.js';
 
 /* ---- enemy definitions come from the loaded map ---- */
@@ -269,6 +270,7 @@ export function updateEnemy(enemy, dt) {
         enemy.lungeTimer = 0.25;
         if (!isInvincible()) {
           state.playerHp = Math.max(0, state.playerHp - enemy.damage);
+          notify(`<span class="toast-kind">💥</span> You took ${enemy.damage} damage`, false);
           interruptFromDamage();
           if (state.playerHp <= 0 && !state.playerDead) {
             state.playerDead = true;
@@ -309,14 +311,22 @@ export function updateEnemy(enemy, dt) {
 
   // Death: drop the enemy's inventory, remove the body
   if (enemy.hp <= 0) {
-    dropEnemyInventory(enemy);
-    grantPlayerXP(enemy.lvl || 1);
-    ctx.scene.remove(enemy.group);
-    removeLabel(enemy);
-    window.__enemy = null;
-    ctx.enemy = null;
+    killEnemyBody(enemy);
     return;
   }
+}
+
+/* ---- shared death handling for enemies (inventory drop, XP, removal) ---- */
+export function killEnemyBody(enemy) {
+  dropEnemyInventory(enemy);
+  const { gain } = grantPlayerXP(enemy.lvl || 1);
+  notify(`<span class="toast-kind">🗡️</span> Killed ${enemy.name} — Lvl ${enemy.lvl || 1}`, true);
+  notify(`<span class="toast-kind">⭐</span> +${gain} XP`, true);
+  ctx.scene.remove(enemy.group);
+  removeLabel(enemy);
+  if (window.__enemy === enemy) window.__enemy = null;
+  if (ctx.enemy === enemy) ctx.enemy = null;
+  return { gain };
 }
 
 /* ---- chest definitions come from the loaded map ---- */

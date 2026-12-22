@@ -60,6 +60,8 @@ export const state = {
   playerStats: createStats(),
   playerLvlPoints: 0,
   attackCd: 0,
+  // Per-hotbar-slot cooldowns: [{ remaining, total }] (remaining <= 0 = ready)
+  slotCooldown: Array.from({ length: controls.hotbar.size }, () => ({ remaining: 0, total: 0 })),
   stamina: STAMINA_MAX,
   mana: 10,
   maxMana: 10,
@@ -146,6 +148,18 @@ export function addEffect(id, name, icon, duration) {
 export function tickEffects(dt) {
   for (const e of state.effects) e.remaining -= dt;
   state.effects = state.effects.filter(e => e.remaining > 0);
+}
+
+/* ---- flame wall ---- */
+// Max wall length: 0.5 units per intelligence level, capped at 10 units.
+export const FLAME_WALL_DURATION = 8;
+export const FLAME_WALL_RADIUS = 1.4;
+export const FLAME_WALL_COOLDOWN = 4;
+export const FLAME_WALL_DAMAGE = 10;
+export const FLAME_WALL_TICK = 0.5;
+export function flameWallMaxLength() {
+  const int = state.playerStats?.intelligence ?? 1;
+  return Math.min(10, 0.5 * int);
 }
 
 /* ---- mana / level ---- */
