@@ -71,6 +71,7 @@ export const state = {
   mining: null,                 // { target, toolId, progress, duration } — active mining/chopping session
   placement: null,              // { itemId, valid } — active build-placement mode
   editorMode: false,          // map-editor fly mode
+  menuOpen: false,           // in-game pause menu open
   geoMode: false,             // 📐 geometry preview: 3 ortho viewports
   brushMode: false,           // 🖌 brush mode: paint grass clumps onto the geometry
   debugHitboxes: false,      // F8: show all hitboxes

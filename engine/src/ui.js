@@ -441,12 +441,6 @@ export function createUI(canvas) {
   uiEl.appendChild(invBtn);
   invBtn.addEventListener('click', () => setInventoryOpen(!isOpen));
 
-  /* Quit button (bottom right, next to Inv) — in-game equivalent of browser tab-close */
-  const quitBtn = document.createElement('button');
-  quitBtn.id = 'quit-btn';
-  quitBtn.textContent = 'Quit';
-  uiEl.appendChild(quitBtn);
-  // Wiring done by main.js (it owns the menu functions)
 
   /* Lvl button (bottom right, next to Inv) — toggles the Lvl system camera
      (elevated, looks at sun/moon, then the sky eyes) */

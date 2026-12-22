@@ -72,6 +72,9 @@
   #hotbar-label { position:absolute; bottom:180px; left:50%; transform:translateX(-50%); color:#f3d98c;
                   font-size:14px; letter-spacing:.05em; text-shadow:0 1px 4px #000; pointer-events:none; }
   #hotbar-label.empty { opacity:0; }
+  /* ---- lvl mode: XP bar hugs the bottom edge, back button takes the Lvl spot ---- */
+  body.lvl-mode #xp-bar { bottom:6px; }
+
   /* ---- stamina bar + effects icons (above HP bar) ---- */
   #stamina-bar { position:absolute; bottom:125px; left:50%; transform:translateX(-50%);
                 width:440px; height:15px; background:rgba(10,12,18,.72);
@@ -125,12 +128,7 @@
                 border-radius:6px; padding:9px 14px; font-family:Georgia, serif; font-size:14px;
                 letter-spacing:.08em; user-select:none; }
   #inv-button:hover { background:rgba(40,32,26,.9); color:#f3d98c; border-color:#f3d98c; }
-  #quit-btn { position:absolute; bottom:14px; right:118px; pointer-events:auto; cursor:pointer;
-             background:rgba(10,12,18,.72); color:#e8dfc8; border:1px solid rgba(232,223,200,.4);
-             border-radius:6px; padding:9px 14px; font-family:Georgia, serif; font-size:14px;
-             letter-spacing:.08em; user-select:none; }
-  #quit-btn:hover { background:rgba(40,32,26,.9); color:#c98080; border-color:#c98080; }
-  #lvl-button { position:absolute; bottom:14px; right:208px; pointer-events:auto; cursor:pointer;
+  #lvl-button { position:absolute; bottom:14px; right:118px; pointer-events:auto; cursor:pointer;
                 background:rgba(10,12,18,.72); color:#e8dfc8; border:1px solid rgba(232,223,200,.4);
                 border-radius:6px; padding:9px 14px; font-family:Georgia, serif; font-size:14px;
                 letter-spacing:.08em; user-select:none; }
@@ -144,8 +142,8 @@
                  font-size:34px; line-height:1; font-family:Georgia, serif; }
   #lvl-right-btn { right:8px; top:50%; transform:translateY(-50%); width:56px; height:110px;
                   font-size:34px; line-height:1; font-family:Georgia, serif; }
-  #lvl-back-btn { left:50%; bottom:18px; transform:translateX(-50%); padding:12px 34px;
-                 font-family:Georgia, serif; font-size:20px; letter-spacing:.12em; }
+  #lvl-back-btn { right:118px; bottom:14px; padding:9px 14px;
+                 font-family:Georgia, serif; font-size:14px; letter-spacing:.08em; border-radius:6px; }
   /* ---- lvl-mode ethereal stats overlay (anchored above the sun/moon) ---- */
   #lvl-stats { position:fixed; left:50%; top:38%; transform:translate(-50%,-100%); z-index:30;
                pointer-events:auto; display:none; user-select:none;
@@ -372,7 +370,7 @@
   .crafting-craft:hover { background:rgba(243,217,140,.32); }
   .crafting-craft:disabled { opacity:.45; cursor:default; }
   #ui.grabbed #crafting-panel { pointer-events:none; opacity:.45; }
-  #ui.grabbed #hotbar, #ui.grabbed #inv-button, #ui.grabbed #inv-panel, #ui.grabbed #quit-btn { pointer-events:none; opacity:.45; }
+  #ui.grabbed #hotbar, #ui.grabbed #inv-button, #ui.grabbed #inv-panel, #ui.grabbed #btn-menu { pointer-events:none; opacity:.45; }
   /* ---- build panel (hammer in hand, press F) ---- */
   #build-panel { position:absolute; bottom:70px; left:14px; width:560px; max-height:72vh; display:none;
                 pointer-events:auto; background:rgba(14,16,24,.92); border:1px solid rgba(232,223,200,.35);
@@ -608,12 +606,28 @@
   #map-manage-modal .modal-btn.cancel:hover { color:#f3d98c; border-color:#f3d98c; }
 
   /* ---- in-game maps button ---- */
-  #btn-maps { position:absolute; bottom:14px; left:14px; pointer-events:auto; cursor:pointer;
+  /* ---- in-game menu button ---- */
+  #btn-menu { position:absolute; bottom:14px; left:14px; pointer-events:auto; cursor:pointer;
               background:rgba(10,12,18,.72); color:#e8dfc8; border:1px solid rgba(232,223,200,.4);
               border-radius:6px; padding:9px 14px; font-family:Georgia, serif; font-size:14px;
               letter-spacing:.08em; user-select:none; }
-  #btn-maps:hover { background:rgba(40,32,26,.9); color:#f3d98c; border-color:#f3d98c; }
-  #ui.grabbed #btn-maps { pointer-events:none; opacity:.45; }
+  #btn-menu:hover { background:rgba(40,32,26,.9); color:#f3d98c; border-color:#f3d98c; }
+  #ui.grabbed #btn-menu { pointer-events:none; opacity:.45; }
+
+  /* ---- in-game pause menu overlay ---- */
+  #game-menu { position:fixed; inset:0; z-index:25; display:flex; align-items:center; justify-content:center;
+               background:rgba(11,14,20,.55); }
+  #game-menu.hidden { display:none; }
+  #game-menu .menu-panel { display:flex; flex-direction:column; gap:10px; min-width:280px;
+               background:rgba(14,16,24,.94); border:1px solid rgba(232,223,200,.35); border-radius:14px;
+               padding:26px 30px; box-shadow:0 10px 40px rgba(0,0,0,.6); }
+  #game-menu h2 { margin:0 0 6px; font-size:20px; letter-spacing:.14em; color:#f3d98c; font-weight:normal; text-align:center; }
+  #game-menu .menu-btn { cursor:pointer; background:rgba(243,217,140,.18); color:#f3d98c;
+               border:1px solid rgba(243,217,140,.55); border-radius:8px; padding:14px 24px;
+               font-family:Georgia, serif; font-size:16px; letter-spacing:.08em; user-select:none; }
+  #game-menu .menu-btn:hover { background:rgba(243,217,140,.34); box-shadow:0 0 20px rgba(243,217,140,.3); }
+  #game-menu .menu-btn.danger { background:rgba(232,144,128,.14); color:#e0a89c; border-color:rgba(232,144,128,.55); }
+  #game-menu .menu-btn.danger:hover { background:rgba(232,144,128,.28); color:#f0c2ba; border-color:#e0a89c; }
 #editor-inventory-btn { cursor:pointer; background:rgba(243,217,140,.14); color:#f3d98c;
   border:1px solid rgba(243,217,140,.55); border-radius:6px; padding:6px 14px;
   font-family:Georgia, serif; font-size:13px; letter-spacing:.06em; }
@@ -741,6 +755,14 @@
     <div class="geo-scale-dropdown" id="geo-scale-dropdown-2"></div>
     <button class="geo-snap-btn" id="geo-snap-btn-2" title="Snap to grid">🧲</button>
     <button class="geo-grid-btn" id="geo-grid-btn-2" title="Toggle grid">▦</button>
+  </div>
+</div>
+<div id="game-menu" class="hidden">
+  <div class="menu-panel">
+    <h2>PAUSED</h2>
+    <button class="menu-btn" id="menu-continue-btn">Continue</button>
+    <button class="menu-btn" id="menu-maps-btn">Maps</button>
+    <button class="menu-btn danger" id="menu-quit-btn">Quit</button>
   </div>
 </div>
 <div id="map-select" class="hidden">

@@ -612,12 +612,44 @@ function showMainMenu() {
   if (menu) menu.classList.remove('hidden');
   const sel = document.getElementById('map-select');
   if (sel) sel.classList.add('hidden');
+  const lvl = document.getElementById('lvl-button');
+  if (lvl) lvl.style.display = 'none';
 }
 
 function hideMainMenu() {
   const menu = document.getElementById('main-menu');
   if (menu) menu.classList.add('hidden');
   console.log('[engine] main menu closed');
+}
+
+/* ---- in-game pause menu ---- */
+function openMenu() {
+  if (state.editorMode || state.brushMode || state.geoMode || state.lvlMode) return;
+  if (state.menuOpen) return;
+  state.menuOpen = true;
+  state.keys.clear();
+  const menu = document.getElementById('game-menu');
+  if (menu) menu.classList.remove('hidden');
+  console.log('[engine] pause menu opened');
+}
+
+function closeMenu() {
+  if (!state.menuOpen) return;
+  state.menuOpen = false;
+  state.keys.clear();
+  const menu = document.getElementById('game-menu');
+  if (menu) menu.classList.add('hidden');
+  console.log('[engine] pause menu closed');
+}
+
+function quitToMainMenu() {
+  closeMenu();
+  hideMapSelection();
+  showMainMenu();
+  const btnMenu = document.getElementById('btn-menu');
+  if (btnMenu) btnMenu.style.display = 'none';
+  gameStarted = false;
+  console.log('[engine] quit to main menu');
 }
 
 function openMapSelection(reselect = false) {
@@ -892,8 +924,10 @@ function enterEditor(mapName = null) {
   state.pos.set(0, PLAYER_HEIGHT + 6, 0);
   state.vel.set(0, 0, 0);
   ctx.playerGroup.position.copy(state.pos);
-  const btnMaps = document.getElementById('btn-maps');
-  if (btnMaps) btnMaps.style.display = 'none';
+  const btnMenu = document.getElementById('btn-menu');
+  if (btnMenu) btnMenu.style.display = 'none';
+  const lvlBtn = document.getElementById('lvl-button');
+  if (lvlBtn) lvlBtn.style.display = 'none';
   if (mapName) {
     editorLoadedName = mapName;
     loadEditorMapFile(mapName).then(map => {
@@ -923,8 +957,10 @@ function exitEditor() {
   ctx.map = null;
   showMainMenu();
   editorLoadedName = null;
-  const btnMaps = document.getElementById('btn-maps');
-  if (btnMaps) btnMaps.style.display = 'none';
+  const btnMenu = document.getElementById('btn-menu');
+  if (btnMenu) btnMenu.style.display = 'none';
+  const lvlBtn = document.getElementById('lvl-button');
+  if (lvlBtn) lvlBtn.style.display = 'block';
   console.log('[engine] map editor exited');
 }
 
@@ -1046,10 +1082,16 @@ function enterLvlMode() {
   state.lvlMode = true;
   lvlFocus = 0;
   lvlRiseDone = false;
+  document.body.classList.add('lvl-mode');
+  if (ctx.playerGroup) ctx.playerGroup.visible = false;
   if (ui && ui.setLvlStatsVisible) ui.setLvlStatsVisible(false);
   const top = highestTopAtPlayer(state.pos);
   lvlCamPos.set(state.pos.x, top + 50, state.pos.z);
   if (ui && ui.setLvlHidden) ui.setLvlHidden(true);
+  const lvlBtn = document.getElementById('lvl-button');
+  if (lvlBtn) lvlBtn.style.display = 'none';
+  const btnMenu = document.getElementById('btn-menu');
+  if (btnMenu) btnMenu.style.display = 'none';
   // Smooth transition: camera rises from directly on the sun (looking straight
   // at it from the follow spot) to above the sun (elevated spot, sun/moon at the bottom)
   lvlCamFrom.copy(ctx.camera.position);
@@ -1067,10 +1109,16 @@ function exitLvlMode() {
   if (!state.lvlMode) return;
   state.lvlMode = false;
   lvlRiseDone = false;
+  document.body.classList.remove('lvl-mode');
+  if (ctx.playerGroup) ctx.playerGroup.visible = true;
   if (ui && ui.setLvlStatsVisible) ui.setLvlStatsVisible(false);
   if (ui && ui.setLvlHidden) ui.setLvlHidden(false);
+  const lvlBtn = document.getElementById('lvl-button');
+  if (lvlBtn) lvlBtn.style.display = 'block';
   const btn = document.getElementById('lvl-button');
   if (btn) btn.classList.remove('active');
+  const btnMenu = document.getElementById('btn-menu');
+  if (btnMenu) btnMenu.style.display = 'block';
   for (const id of ['lvl-left-btn', 'lvl-right-btn', 'lvl-back-btn']) {
     const el = document.getElementById(id);
     if (el) el.style.display = 'none';
@@ -1716,6 +1764,7 @@ function startGame(mapName) {
   loadMap(mapName).then(map => {
     currentMapName = mapName;
     gameStarted = true;
+    closeMenu();
     const spawn = map.spawn || { x: 0, z: 0 };
     state.pos.set(spawn.x, state.pos.y, spawn.z);
     ctx.playerGroup.position.copy(state.pos);
@@ -1724,8 +1773,10 @@ function startGame(mapName) {
     hideMainMenu();
     hideMapSelection();
     document.getElementById('load').style.display = 'none';
-    const btnMaps = document.getElementById('btn-maps');
-    if (btnMaps) btnMaps.style.display = 'block';
+    const btnMenu = document.getElementById('btn-menu');
+    if (btnMenu) btnMenu.style.display = 'block';
+    const lvlBtn = document.getElementById('lvl-button');
+    if (lvlBtn) lvlBtn.style.display = 'block';
     console.log('[engine] game started on map:', map.name);
   }).catch(err => console.error('[engine] map load failed:', err.message));
 }
@@ -1733,6 +1784,7 @@ function startGame(mapName) {
 function switchMap(mapName) {
   loadMap(mapName).then(map => {
     currentMapName = mapName;
+    closeMenu();
     clearMapEntities();
     loadEntities(map);
     hideMapSelection();
@@ -1743,15 +1795,12 @@ function switchMap(mapName) {
   }).catch(err => console.error('[engine] map switch failed:', err.message));
 }
 
-/* ---- in-game "Maps" button ---- */
-function addMapButton(uiEl) {
+/* ---- in-game "Menu" button ---- */
+function addMenuButton(uiEl) {
   const btn = document.createElement('button');
-  btn.id = 'btn-maps';
-  btn.textContent = 'Maps';
-  btn.addEventListener('click', () => {
-    hideMainMenu();
-    openMapSelection(true);
-  });
+  btn.id = 'btn-menu';
+  btn.textContent = 'Menu';
+  btn.addEventListener('click', () => openMenu());
   btn.style.display = 'none';
   uiEl.appendChild(btn);
 }
@@ -1803,7 +1852,7 @@ function init() {
   ui = createUI(ctx.canvas);
   setChestRemove((chest) => removeChest(chest));
   window.__ui = ui;
-  addMapButton(ui.uiEl);
+  addMenuButton(ui.uiEl);
 
   // Boot: main menu overlay. The player model loads in the background.
   showMainMenu();
@@ -1843,14 +1892,25 @@ function init() {
 
   document.getElementById('back-btn').addEventListener('click', () => {
     hideMapSelection();
-    showMainMenu();
+    if (state.menuOpen) {
+      const menu = document.getElementById('game-menu');
+      if (menu) menu.classList.remove('hidden');
+    } else {
+      showMainMenu();
+    }
   });
 
-  const quitBtn = document.getElementById('quit-btn');
-  if (quitBtn) quitBtn.addEventListener('click', () => {
-    // in-game equivalent of the browser tab-close shortcut: return to the main menu
-    showMainMenu();
+  const menuContinue = document.getElementById('menu-continue-btn');
+  if (menuContinue) menuContinue.addEventListener('click', () => closeMenu());
+  const menuMaps = document.getElementById('menu-maps-btn');
+  if (menuMaps) menuMaps.addEventListener('click', () => {
+    const menu = document.getElementById('game-menu');
+    if (menu) menu.classList.add('hidden');
+    hideMainMenu();
+    openMapSelection(true);
   });
+  const menuQuit = document.getElementById('menu-quit-btn');
+  if (menuQuit) menuQuit.addEventListener('click', () => quitToMainMenu());
 
   let dragStart = null;
   let dragging = false;
@@ -2127,6 +2187,12 @@ function init() {
       state.keys.add(k);
       return;
     }
+    // In-game pause menu: ESC resumes, everything else ignored
+    if (state.menuOpen) {
+      if (k === 'escape') { closeMenu(); return; }
+      state.keys.clear();
+      return;
+    }
     // While the NPC editor panels are open, pause game keyboard inputs
     // (movement, hotbar keys, interact, etc.) so typing names doesn't
     // drive the character. ESC still closes the panel.
@@ -2310,6 +2376,10 @@ function updateClock() {
 function updateInteractPrompt() {
   const el = document.getElementById('interact-prompt');
   if (!el) return;
+  if (state.lvlMode) {
+    el.style.display = 'none';
+    return;
+  }
   if (isPlacementOpen()) {
     el.innerHTML = '<span class="key">LMB</span> place · <span class="key">R</span> rotate · <span class="key">MB</span> rotate camera · <span class="key">ESC</span> back to Build';
     el.style.display = 'block';
@@ -2362,13 +2432,13 @@ function updateInteractPrompt() {
 function animate() {
   requestAnimationFrame(animate);
   const dt = Math.min(ctx.clock.getDelta(), 0.05);
-  const paused = state.editorMode;   // map editor freezes the world (initial state editable)
+  const paused = state.editorMode || state.menuOpen;   // map editor + pause menu freeze the world
   if (!paused) {
     state.ingameTime += dt * TIME_SCALE;   // ingame seconds
   }
 
   state.frame++;
-  if (!paused && !ctx.enemy) {
+  if (!paused && !state.lvlMode && !ctx.enemy) {
     state.enemyRespawnTimer += dt;
     if (state.enemyRespawnTimer >= 6 && ctx.map) { state.enemyRespawnTimer = 0; respawnEnemy(ctx.map); }
   }
@@ -2383,12 +2453,12 @@ function animate() {
     if (ui) { ui.renderHP(); ui.renderMana(); ui.renderStamina(); ui.renderEffects(); ui.renderXP(); }
   }
 
-  if (!state.geoMode && !state.lvlMode) applyPhysics(dt);
+  if (!state.geoMode && !state.lvlMode && !state.menuOpen) applyPhysics(dt);
   updateDoors(dt);
   if (!paused) {
     updateMining(dt);
     if (state.attackCd > 0) state.attackCd -= dt;
-    if (ctx.enemy) updateEnemy(ctx.enemy, dt);
+    if (ctx.enemy && !state.lvlMode) updateEnemy(ctx.enemy, dt);
   }
   if (ui) { ui.renderHP(); ui.renderMana(); ui.renderStamina(); ui.renderEffects(); ui.renderXP(); }
   // close the NPC window if the player walks out of interaction range
@@ -2417,7 +2487,7 @@ function animate() {
     updateParticles(dt);
     if (ui && ui.tickSmithy) ui.tickSmithy(dt);
     if (ui && ui.tickCrafting) ui.tickCrafting(dt);
-    for (const npc of ctx.npcs) updateNPC(npc, dt, npc === activeNPC);
+    if (!state.lvlMode) for (const npc of ctx.npcs) updateNPC(npc, dt, npc === activeNPC);
     updateFirs(dt, ctx.firTrees);
     updateGrass(dt);
     updateOakTrees(dt, ctx.oakTrees);
