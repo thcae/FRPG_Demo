@@ -837,6 +837,7 @@ export function createUI(canvas) {
 
   function closeNPCPanel() {
     npcCurrent = null;
+    state.panelOpenedFromGrabbed = false;
     npcPanel.classList.remove('open');
   }
 
@@ -1015,6 +1016,7 @@ export function createUI(canvas) {
 
   function closeChestPanel() {
     chestCurrent = null;
+    state.panelOpenedFromGrabbed = false;
     chestPanel.classList.remove('open');
   }
 
@@ -1338,6 +1340,7 @@ export function createUI(canvas) {
 
     function closeSmithyPanel() {
       smithyCurrent = null;
+      state.panelOpenedFromGrabbed = false;
       smithyPanel.classList.remove('open');
     }
 
@@ -1629,6 +1632,7 @@ export function createUI(canvas) {
 
     function closeCraftingPanel() {
       craftingCurrent = null;
+      state.panelOpenedFromGrabbed = false;
       craftingPanel.classList.remove('open');
     }
 

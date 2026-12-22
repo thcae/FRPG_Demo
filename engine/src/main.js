@@ -2253,10 +2253,26 @@ function init() {
     }
     // Interact with NPC or chest (E)
     if (k === controls.interactKey) {
-      if (ui.isNPCOpen()) { ui.closeNPCPanel(); }
-      else if (ui.isChestOpen()) { ui.closeChestPanel(); }
-      else if (ui.isSmithyOpen()) { ui.closeSmithyPanel(); }
-      else if (ui.isCraftingOpen()) { ui.closeCraftingPanel(); }
+      if (ui.isNPCOpen()) {
+        const wasFromGrabbed = state.panelOpenedFromGrabbed;
+        ui.closeNPCPanel();
+        if (wasFromGrabbed) ui.setGrabbed(true);
+      }
+      else if (ui.isChestOpen()) {
+        const wasFromGrabbed = state.panelOpenedFromGrabbed;
+        ui.closeChestPanel();
+        if (wasFromGrabbed) ui.setGrabbed(true);
+      }
+      else if (ui.isSmithyOpen()) {
+        const wasFromGrabbed = state.panelOpenedFromGrabbed;
+        ui.closeSmithyPanel();
+        if (wasFromGrabbed) ui.setGrabbed(true);
+      }
+      else if (ui.isCraftingOpen()) {
+        const wasFromGrabbed = state.panelOpenedFromGrabbed;
+        ui.closeCraftingPanel();
+        if (wasFromGrabbed) ui.setGrabbed(true);
+      }
       else {
         let nearest = null, dist = Infinity, kind = null;
         for (const npc of ctx.npcs) {
@@ -2286,10 +2302,16 @@ function init() {
           if (d < dist) { dist = d; nearest = t; kind = 'resource'; }
         }
         if (nearest && dist <= controls.interactRange) {
-          if (kind === 'npc') ui.openNPCPanel(nearest);
-          else if (kind === 'chest') ui.openChestPanel(nearest);
-          else if (kind === 'smithy') ui.openSmithyPanel(nearest);
-          else if (kind === 'workbench') ui.openCraftingPanel(nearest);
+          if (kind === 'npc' || kind === 'chest' || kind === 'smithy' || kind === 'workbench') {
+            if (ui.isGrabbed()) {
+              ui.setGrabbed(false);
+              state.panelOpenedFromGrabbed = true;
+            }
+            if (kind === 'npc') ui.openNPCPanel(nearest);
+            else if (kind === 'chest') ui.openChestPanel(nearest);
+            else if (kind === 'smithy') ui.openSmithyPanel(nearest);
+            else ui.openCraftingPanel(nearest);
+          }
           else if (kind === 'door') toggleDoor(nearest);
           else if (kind === 'resource') {
             const tool = selectedTool();
