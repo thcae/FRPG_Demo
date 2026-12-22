@@ -24,6 +24,7 @@ engine/
     weather.js     time-driven weather: 6 tiers (clear → lightning storm), clouds, rain, lightning bolts
     particles.js   emission-based particle system (THREE.Points + shader)
     grass.js       instanced grass blade clumps (custom shader, per-clump sway + tint, hitbox bend)
+    texture_paint.js texture brush rendering: stroke masks over the geometry's own world-space material
     firs.js / oaks.js   tree loader + day-based growth + respawn queue
     rocks.js / ore_rocks.js  plain rock + ore-rock clusters, hitboxes, respawn queue
     workbenches.js / smithy_ovens.js  workbench/oven placement + hitboxes + labels
