@@ -206,9 +206,9 @@ function applyTriplanar(mat, tileSize) {
       vec3 n3 = normalize(vTriPlanarWorldNormal);
       float sumN = abs(n3.x) + abs(n3.y) + abs(n3.z);
       if (sumN < 0.001) sumN = 1.0;
-      vec3 sampleX = textureLod(map, fract(vec2(vTriPlanarWorldPos.z / uTileSize, vTriPlanarWorldPos.y / uTileSize)), 3.0).rgb;
-      vec3 sampleY = textureLod(map, fract(vec2(vTriPlanarWorldPos.x / uTileSize, vTriPlanarWorldPos.z / uTileSize)), 3.0).rgb;
-      vec3 sampleZ = textureLod(map, fract(vec2(vTriPlanarWorldPos.x / uTileSize, vTriPlanarWorldPos.y / uTileSize)), 3.0).rgb;
+      vec3 sampleX = texture2D(map, vec2(vTriPlanarWorldPos.z / uTileSize, vTriPlanarWorldPos.y / uTileSize)).rgb;
+      vec3 sampleY = texture2D(map, vec2(vTriPlanarWorldPos.x / uTileSize, vTriPlanarWorldPos.z / uTileSize)).rgb;
+      vec3 sampleZ = texture2D(map, vec2(vTriPlanarWorldPos.x / uTileSize, vTriPlanarWorldPos.y / uTileSize)).rgb;
       diffuseColor.rgb *= sampleX * (abs(n3.x) / sumN) + sampleY * (abs(n3.y) / sumN) + sampleZ * (abs(n3.z) / sumN);
       `
     );
