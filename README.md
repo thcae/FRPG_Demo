@@ -38,6 +38,7 @@ engine/
     equipment.js   held-item activation: weapon/tool defs, damage/range/cooldown, bare punch
     hitbox3d.js    3D hitbox helper: world-space box + torso-cylinder from model bounding boxes
     hitboxes.js    F8 debug overlay (wireframe cuboids per instance type + player)
+    debug.js        window.__GAME_DEBUG__ hook: live state + debug actions (see below)
     collisions.js  3D hitbox resolution (trees/ores/workbenches/ovens/buildings/chests/NPCs/enemies)
     labels.js      NPC/enemy level+HP bar overlays + icons (shop gold coin, quest ?/!)
     map_loader.js  loads engine/maps/*.json (auto-discovers via index.json, fallback dev_map)
@@ -109,6 +110,39 @@ inventory, mouse grab, reset).
 | E | interact with a nearby NPC / chest / workbench / smithy, or cut/mine trees and rock/ores (nearest within 3.5 u) |
 | Mouse drag | orbit camera |
 | Wheel | zoom camera / select hotbar slot over the bar |
+
+## Debug hook (`window.__GAME_DEBUG__`)
+
+`engine/src/debug.js` installs a debug API on `window.__GAME_DEBUG__` at boot (after `init()`).
+It exposes live state and actions for console/dev use, alongside the raw `window.__engine` state and
+`window.__ui` handle:
+
+- `info()` — frame, FPS, ingame time/day/engine hour, level/XP, gold, HP, stamina, mana, stats, lvl points,
+  weather label/override, mode flags (geo/brush/editor/lvl), hitbox toggle
+- `pos()` — player position
+- `teleport(x, y, z)` — move the player (defaults to spawn, `PLAYER_HEIGHT`)
+- `setGold(n)` / `addGold(n)` — tweak gold
+- `setHp(n)` / `heal()` — adjust HP
+- `setStamina(n)` / `setMana(n)` — adjust stamina/mana
+- `grantXp(killedLvl)` — grant XP via `grantPlayerXP` (default: current level)
+- `resetPlayer()` — call `reset()` (spawn + full HP)
+- `enemy()` — current enemy snapshot (`hp`, `maxHp`, `state`, `pos`)
+- `healEnemy()` / `killEnemy()` — heal / kill the current enemy (removal runs in the update loop)
+- `npcs()` / `chests()` / `workbenches()` / `smithyOvens()` / `buildings()` / `editorEnemies()` — entity snapshots
+- `treeCounts()` — firs/oaks/rocks/iron/ore-rock counts
+- `toggleHitboxes()` — toggle the F8 wireframe overlay
+- `setWeather(tier)` / `clearWeatherOverride()` — pin/clear the weather tier (string or index)
+- `setTimeOfDay(hours)` — set `state.ingameTime` to a specific day-hour
+
+Example:
+
+```js
+window.__GAME_DEBUG__.info()
+window.__GAME_DEBUG__.teleport(0, 1.9, 10)
+window.__GAME_DEBUG__.setGold(500)
+window.__GAME_DEBUG__.killEnemy()
+window.__GAME_DEBUG__.setWeather('lightning storm')
+```
 
 ## Hitboxes
 

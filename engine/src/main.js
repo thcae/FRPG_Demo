@@ -26,7 +26,7 @@ import { collectTargets, targetLabel } from './resources.js';
 import { startMining, updateMining, cancelMining } from './mining.js';
 import { updateCamera, updateGeoCameras, collectSkyMeshes, GEO_VIEWS } from './camera.js';
 import { updateLabels } from './labels.js';
-import { updateHitboxDebug } from './hitboxes.js';
+import { updateHitboxDebug, highestTopAtPlayer } from './hitboxes.js';
 import { Sky } from './sky.js';
 import { removeLabel, removeOvenLabel } from './labels.js';
 import { loadMap, loadMapIndex, saveMap, loadEditorMapFile, createMap, renameMap, deleteMap } from './map_loader.js';
@@ -34,6 +34,7 @@ import { makeDoorInstance, toggleDoor, updateDoors, isDoorInstance, DOOR_OPEN_AN
 import { preloadPlacementModels, enterPlacement, exitPlacement, isPlacementOpen, updatePlacement, placeCurrent, mouseNdc, rotatePlacement, serializeEditorMap, loadEditorBuildings, loadEditorModels, loadEditorChests, loadEditorNPCs, loadEditorEnemies, clearEditorNonBuildings } from './placement.js';
 import { addEmitter, removeEmitter, clearParticles, updateParticles, makeEmitterSpec } from './particles.js';
 import { initWeather, updateWeather, clearWeather, getWeatherLabel } from './weather.js';
+import { installDebugHook } from './debug.js';
 
 let ui = null;
 let currentMapName = null;
@@ -978,6 +979,156 @@ function toggleGeoMode() {
   else enterGeoMode();
 }
 
+/* ---- Lvl mode: elevated camera looking at sun/moon, then the sky eyes ----
+   Enter/exit is a small state flip mirroring the geo/brush mode patterns.
+   Camera disconnects from the player; it hovers 50m above the highest hitbox
+   in the player's vertical column and looks at the sun (day) or moon (night).
+   Arrows step through the focus sequence: [sun/moon, 5 sky eyes]. */
+let lvlFocus = 0;
+const lvlCamPos = new THREE.Vector3();
+const lvlCamFrom = new THREE.Vector3();
+let lvlLookSmooth = null;
+let lvlLookStart = null;
+let lvlPhaseStart = 0;
+let lvlTransPhase = 0;   // 0 = look at sun/moon first, 1 = move to the elevated spot
+let lvlRiseDone = false;  // true once the rise animation completes (stats overlay shown)
+const LVL_LOOK_DUR = 1.2;   // seconds of looking first
+const LVL_MOVE_DUR = 2.0;   // seconds of rising to the final spot
+const lvlEyeCount = () => (ctx.sky && Array.isArray(ctx.sky.eyes)) ? ctx.sky.eyes.length : 0;
+const lvlNight = () => (ctx.sky?._lastVisibility ?? 1) < 0.5;
+
+function lvlFocusTarget(idx) {
+  if (!ctx.sky) return null;
+  if (idx === 0) {
+    // sun (day) or moon (night), rendered at 735m like the sky meshes
+    if (lvlNight()) {
+      const d = ctx.sky._moonDir;
+      if (d) return d.clone().multiplyScalar(735);
+      return ctx.sky.moon.position.clone();
+    }
+    const s = ctx.sky.sun.position;
+    return s.clone().multiplyScalar(735 / 200);
+  }
+  const i = idx - 1;
+  const eye = ctx.sky.eyes[i];
+  if (!eye || !eye.mesh) return null;
+  return eye.mesh.position.clone();
+}
+
+function lvlStepFocus(delta) {
+  if (!state.lvlMode) return;
+  const n = 1 + lvlEyeCount();
+  lvlFocus = (lvlFocus + delta + n) % n;
+}
+
+function enterLvlMode() {
+  if (state.lvlMode) return;
+  if (state.geoMode) exitGeoMode();
+  if (state.brushMode) exitBrushMode();
+  if (isPlacementOpen()) exitPlacement();
+  if (ui) {
+    if (ui.isBuildOpen()) ui.closeBuildPanel();
+    if (ui.isNPCOpen()) ui.closeNPCPanel();
+    if (ui.isChestOpen()) ui.closeChestPanel();
+    if (ui.isSmithyOpen()) ui.closeSmithyPanel();
+    if (ui.isCraftingOpen()) ui.closeCraftingPanel();
+    if (ui.isInventoryOpen()) ui.setInventoryOpen(false);
+    if (ui.isTimeWeatherOpen()) ui.closeTimeWeatherPanel();
+  }
+  state.lvlMode = true;
+  lvlFocus = 0;
+  lvlRiseDone = false;
+  if (ui && ui.setLvlStatsVisible) ui.setLvlStatsVisible(false);
+  const top = highestTopAtPlayer(state.pos);
+  lvlCamPos.set(state.pos.x, top + 50, state.pos.z);
+  if (ui && ui.setLvlHidden) ui.setLvlHidden(true);
+  // staged transition: keep following the player, look up at the sun/moon
+  // (then the sky eyes), then rise to the elevated spot
+  lvlLookSmooth = new THREE.Vector3(state.pos.x, state.pos.y - 0.35, state.pos.z);
+  lvlLookStart = lvlLookSmooth.clone();
+  lvlPhaseStart = performance.now();
+  lvlTransPhase = 0;
+  const btn = document.getElementById('lvl-button');
+  if (btn) btn.classList.add('active');
+  for (const id of ['lvl-left-btn', 'lvl-right-btn', 'lvl-back-btn']) {
+    const el = document.getElementById(id);
+    if (el) el.style.display = 'block';
+  }
+  console.log('[engine] lvl system on — elevated camera');
+}
+
+function exitLvlMode() {
+  if (!state.lvlMode) return;
+  state.lvlMode = false;
+  lvlLookSmooth = null;
+  lvlRiseDone = false;
+  if (ui && ui.setLvlStatsVisible) ui.setLvlStatsVisible(false);
+  lvlLookStart = null;
+  lvlTransPhase = 0;
+  if (ui && ui.setLvlHidden) ui.setLvlHidden(false);
+  const btn = document.getElementById('lvl-button');
+  if (btn) btn.classList.remove('active');
+  for (const id of ['lvl-left-btn', 'lvl-right-btn', 'lvl-back-btn']) {
+    const el = document.getElementById(id);
+    if (el) el.style.display = 'none';
+  }
+  console.log('[engine] lvl system off');
+}
+
+function toggleLvlMode() {
+  if (state.lvlMode) exitLvlMode();
+  else enterLvlMode();
+}
+
+/* Per-frame lvl-mode camera update: ease toward the elevated spot and
+   look at the current focus target (sun/moon or a sky eye). */
+function updateLvlCamera(dt) {
+  if (!ctx.camera) return;
+  const goal = lvlFocusTarget(lvlFocus) || new THREE.Vector3(0, 735, 0);
+  // phase 0: normal follow of the player, look up at the sun/moon
+  if (lvlTransPhase === 0) {
+    updateCamera(dt);                 // normal orbit follow
+    const t = Math.min(1, (performance.now() - lvlPhaseStart) / 1000 / LVL_LOOK_DUR);
+    const ease = t * t * (3 - 2 * t);  // smoothstep
+    lvlLookSmooth = lvlLookStart.clone().lerp(goal, ease);
+    ctx.camera.lookAt(lvlLookSmooth);
+    if (t >= 1) {
+      lvlCamFrom.copy(ctx.camera.position);
+      lvlPhaseStart = performance.now();
+      lvlTransPhase = 1;
+    }
+    return;
+  }
+  // phase 1: rise to the elevated spot, aiming low so the sun/moon/eyes sit at the
+  // bottom of the screen with room above for the stats overlay
+  const t = Math.min(1, (performance.now() - lvlPhaseStart) / 1000 / LVL_MOVE_DUR);
+  const ease = t * t * (3 - 2 * t);
+  ctx.camera.position.lerpVectors(lvlCamFrom, lvlCamPos, ease);
+  // Aim the camera slightly above the target so the sun/moon/eyes sit near the bottom
+  const fovRad = THREE.MathUtils.degToRad(ctx.camera.fov);
+  const d = goal.distanceTo(ctx.camera.position);
+  ctx.camera.lookAt(goal);
+  // tilt the camera upward by the angle needed to move the target ~0.55 of screen-height
+  const tilt = Math.atan2(1.15 * Math.tan(0.5 * fovRad), 1);
+  ctx.camera.rotateX(tilt);
+  if (t >= 1) lvlRiseDone = true;
+  // When the rise completes, show the ethereal stats overlay anchored above the sun/moon
+  const show = lvlRiseDone && lvlFocus === 0 && !!goal;
+  if (ui && ui.setLvlStatsVisible) ui.setLvlStatsVisible(show);
+  if (show) {
+    if (ui && ui.renderLvlStats) ui.renderLvlStats();
+    const v = goal.clone().project(ctx.camera);
+    const x = (v.x * 0.5 + 0.5) * window.innerWidth;
+    const y = (-v.y * 0.5 + 0.5) * window.innerHeight;
+    const el = ui.lvlStatsEl;
+    if (el) {
+      const mw = window.innerWidth, mh = window.innerHeight;
+      el.style.left = Math.max(200, Math.min(mw - 200, x)) + 'px';
+      el.style.top = Math.max(200, Math.min(mh - 40, y - 24)) + 'px';
+    }
+  }
+}
+
 /* ---- Brush mode (🖌): paint grass clumps onto the map geometry ---- */
 const brushRaycaster = new THREE.Raycaster();
 let brushGhost = null;           // ghost circle showing the brush footprint
@@ -1679,6 +1830,14 @@ function init() {
   });
   const editorGeo = document.getElementById('editor-geo-btn');
   if (editorGeo) editorGeo.addEventListener('click', toggleGeoMode);
+  const lvlBtn = document.getElementById('lvl-button');
+  if (lvlBtn) lvlBtn.addEventListener('click', toggleLvlMode);
+  const lvlLeft = document.getElementById('lvl-left-btn');
+  if (lvlLeft) lvlLeft.addEventListener('click', () => lvlStepFocus(-1));
+  const lvlRight = document.getElementById('lvl-right-btn');
+  if (lvlRight) lvlRight.addEventListener('click', () => lvlStepFocus(1));
+  const lvlBack = document.getElementById('lvl-back-btn');
+  if (lvlBack) lvlBack.addEventListener('click', exitLvlMode);
   const editorBrush = document.getElementById('editor-brush-btn');
   if (editorBrush) editorBrush.addEventListener('click', toggleBrushMode);
   attachGeoDropdowns();
@@ -1956,6 +2115,14 @@ function init() {
       state.keys.clear();
       return;
     }
+    // Lvl mode: ESC exits, arrows left/right step the focus sequence
+    if (state.lvlMode) {
+      if (k === 'escape' || k === 'backspace') { exitLvlMode(); return; }
+      if (k === 'arrowleft' || k === 'a') { lvlStepFocus(-1); state.keys.clear(); return; }
+      if (k === 'arrowright' || k === 'd') { lvlStepFocus(1); state.keys.clear(); return; }
+      state.keys.clear();
+      return;
+    }
     // 🖌 brush mode: ESC exits, all other keys ignored (fly controls still work)
     if (state.brushMode) {
       if (k === 'escape') { exitBrushMode(); return; }
@@ -2220,7 +2387,7 @@ function animate() {
     if (ui) { ui.renderHP(); ui.renderMana(); ui.renderStamina(); ui.renderEffects(); ui.renderXP(); }
   }
 
-  if (!state.geoMode) applyPhysics(dt);
+  if (!state.geoMode && !state.lvlMode) applyPhysics(dt);
   updateDoors(dt);
   if (!paused) {
     updateMining(dt);
@@ -2263,9 +2430,11 @@ function animate() {
     updateClock();
     if (ui && ui.tickTimeWeatherPanel) ui.tickTimeWeatherPanel();
   }
-  if (!state.geoMode) {
+  if (!state.geoMode && !state.lvlMode) {
     updateCamera(dt);
     updatePlacement(dt);
+  } else if (state.lvlMode) {
+    updateLvlCamera(dt);
   }
   updateLabels();
   updateInteractPrompt();
@@ -2293,4 +2462,4 @@ function animate() {
 
 init();
 window.__engine = state;
-window.__ctx = ctx;
+window.__GAME_DEBUG__ = installDebugHook();

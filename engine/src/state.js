@@ -74,6 +74,7 @@ export const state = {
   geoMode: false,             // 📐 geometry preview: 3 ortho viewports
   brushMode: false,           // 🖌 brush mode: paint grass clumps onto the geometry
   debugHitboxes: false,      // F8: show all hitboxes
+  lvlMode: false,          // Lvl system: elevated camera looking at sun/moon/eyes
   acceptedQuests: [],
   questProgress: {},
   enemyRespawnTimer: 0,
@@ -175,3 +176,30 @@ export function grantPlayerXP(killedLvl) {
   }
   return { gain, lvl: state.playerLvl };
 }
+
+/* ---- stat spending (player lvl points) ----
+ * 1 level point per level-up; spendable in the lvl-mode overlay.
+ * strength/agility apply automatically (existing formulas).
+ * intelligence refreshes max mana (and clips current mana).
+ * endurance grants +10 max HP and +10 current HP. */
+export function spendPlayerLvlPoint(stat) {
+  if (state.playerLvlPoints <= 0) return false;
+  if (!state.playerStats || !(stat in state.playerStats)) return false;
+  state.playerStats[stat] += 1;
+  state.playerLvlPoints -= 1;
+  if (stat === 'intelligence') {
+    refreshManaMax();
+  } else if (stat === 'endurance') {
+    state.playerMaxHp += 10;
+    state.playerHp = Math.min(state.playerMaxHp, state.playerHp + 10);
+  }
+  return true;
+}
+
+/* Render-friendly stat metadata (label + tooltip description). */
+export const STAT_META = [
+  { key: 'strength', label: 'Strength', desc: 'Gather faster · weapon damage up' },
+  { key: 'agility', label: 'Agility', desc: 'Cooldown down · attack faster' },
+  { key: 'intelligence', label: 'Intelligence', desc: 'Max mana up' },
+  { key: 'endurance', label: 'Endurance', desc: 'Max HP up' },
+];

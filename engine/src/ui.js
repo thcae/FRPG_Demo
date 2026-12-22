@@ -7,7 +7,7 @@
    ==================================================================== */
 import { controls } from './controls.js';
 import { lvlPointsFor } from './stats.js';
-import { state, ctx, STAMINA_MAX, xpForLevel, INGAME_DAY_SECONDS, INGAME_DAY_HOURS } from './state.js';
+import { state, ctx, STAMINA_MAX, xpForLevel, INGAME_DAY_SECONDS, INGAME_DAY_HOURS, spendPlayerLvlPoint, STAT_META } from './state.js';
 import { setWeatherOverride, clearWeatherOverride, isWeatherOverride, WEATHER_TIERS, getWeatherTier } from './weather.js';
 import { getQuestDef, questProgress, questComplete, normalizeQuest, questLabel, questDesc, QUEST_TYPES, makeGatherQuest, makeHeadhunterQuest, makeDeliveryQuest } from './quests.js';
 import { enterPlacement, exitPlacement, isPlacementOpen } from './placement.js';
@@ -447,6 +447,79 @@ export function createUI(canvas) {
   quitBtn.textContent = 'Quit';
   uiEl.appendChild(quitBtn);
   // Wiring done by main.js (it owns the menu functions)
+
+  /* Lvl button (bottom right, next to Inv) — toggles the Lvl system camera
+     (elevated, looks at sun/moon, then the sky eyes) */
+  const lvlBtn = document.createElement('button');
+  lvlBtn.id = 'lvl-button';
+  lvlBtn.textContent = 'Lvl';
+  uiEl.appendChild(lvlBtn);
+  // Wiring done by main.js (it owns the mode functions)
+
+  /* Lvl mode overlay: two edge arrows (left/right) + a bottom-middle back button
+     (hidden until enterLvlMode()) */
+  const lvlLeft = document.createElement('button');
+  lvlLeft.id = 'lvl-left-btn';
+  lvlLeft.textContent = '\u2039';
+  lvlLeft.setAttribute('aria-label', 'Previous focus');
+  const lvlRight = document.createElement('button');
+  lvlRight.id = 'lvl-right-btn';
+  lvlRight.textContent = '\u203a';
+  lvlRight.setAttribute('aria-label', 'Next focus');
+  const lvlBack = document.createElement('button');
+  lvlBack.id = 'lvl-back-btn';
+  lvlBack.textContent = 'Back';
+  for (const el of [lvlLeft, lvlRight, lvlBack]) {
+    el.classList.add('lvl-mode-el');
+    el.style.display = 'none';
+    uiEl.appendChild(el);
+  }
+  // Wiring done by main.js (it owns the mode functions)
+
+  /* Lvl mode stats overlay — ethereal "godly" readout shown after the lvl-mode
+     camera rise finishes, anchored to the sun/moon. Each row shows the stat and a
+     + button that spends one unallocated lvl point. */
+  const lvlStatsEl = document.createElement('div');
+  lvlStatsEl.id = 'lvl-stats';
+  lvlStatsEl.classList.add('lvl-stats-el');
+  lvlStatsEl.style.display = 'none';
+  lvlStatsEl.innerHTML = `
+    <div class="lvl-stats-head">✦ Vigil of the Celestial ✦</div>
+    <div class="lvl-stats-points"><span class="lvl-stats-pts"></span></div>
+    <div class="lvl-stats-rows"></div>`;
+  const lvlStatsRowsWrap = lvlStatsEl.querySelector('.lvl-stats-rows');
+  const lvlStatsRows = {};
+  for (const meta of STAT_META) {
+    const row = document.createElement('div');
+    row.className = 'lvl-stats-row';
+    row.dataset.stat = meta.key;
+    row.innerHTML = `<span class="lvl-stats-label">${meta.label}</span><span class="lvl-stats-val"></span><button class="lvl-stats-plus" type="button" aria-label="Increase ${meta.label}">+</button>`;
+    row.title = meta.desc;
+    const plus = row.querySelector('.lvl-stats-plus');
+    plus.addEventListener('click', () => {
+      if (spendPlayerLvlPoint(meta.key)) renderLvlStats();
+    });
+    lvlStatsRowsWrap.appendChild(row);
+    lvlStatsRows[meta.key] = row;
+  }
+  const lvlStatsPointsEl = lvlStatsEl.querySelector('.lvl-stats-pts');
+  uiEl.appendChild(lvlStatsEl);
+
+  function setLvlStatsVisible(visible) {
+    lvlStatsEl.style.display = visible ? 'block' : 'none';
+    lvlStatsEl.classList.toggle('show', visible);
+  }
+
+  function renderLvlStats() {
+    if (!lvlStatsEl) return;
+    lvlStatsPointsEl.textContent = `Lvl Points ${state.playerLvlPoints} · Lvl ${state.playerLvl}`;
+    for (const meta of STAT_META) {
+      const row = lvlStatsRows[meta.key];
+      row.querySelector('.lvl-stats-val').textContent = String(state.playerStats[meta.key]);
+      const plus = row.querySelector('.lvl-stats-plus');
+      plus.disabled = state.playerLvlPoints <= 0;
+    }
+  }
 
   /* ---- hotbar rendering & events ---- */
   function getHotbarItem(slot) {
@@ -2503,7 +2576,21 @@ export function createUI(canvas) {
   renderEffects();
   renderXP();
 
+  /* ---- Lvl mode visibility: hide hotbar/HP/mana/stamina (+ lvl text);
+     keep only the XP bar ---- */
+  function setLvlHidden(hidden) {
+    const ids = ['hotbar', 'hotbar-label', 'hp-bar', 'mana-bar', 'stamina-bar', 'lvl'];
+    for (const id of ids) {
+      const el = document.getElementById(id);
+      if (el) el.style.display = hidden ? 'none' : '';
+    }
+  }
+
   return {
+    setLvlHidden,
+    setLvlStatsVisible,
+    renderLvlStats,
+    lvlStatsEl,
     getCurrentNPC() { return npcCurrent; },
     uiEl,
     hotbarEl,

@@ -144,3 +144,27 @@ export function updateHitboxDebug() {
   ctx.hitboxDebug = group;
   ctx.scene.add(group);
 }
+
+/* ---- highest world-geometry top in the player's vertical column -----------
+   Returns the highest 'top' of any hitbox that overlaps the player's footprint,
+   or GROUND_Y if none do. Used by the Lvl mode to place the camera 50m above. */
+export function highestTopAtPlayer(pos) {
+  let top = GROUND_Y;
+  const r = PLAYER_RADIUS;
+  for (const inst of allInstances()) {
+    const cyl = getCylinder(inst);
+    if (cyl) {
+      const dist = Math.hypot(pos.x - cyl.cx, pos.z - cyl.cz);
+      if (dist <= cyl.radius + r) top = Math.max(top, cyl.top);
+      continue;
+    }
+    for (const box of getBoxes(inst)) {
+      // conservative axis-aligned check using the larger half extent
+      const half = Math.max(box.hx, box.hz) + r;
+      if (Math.abs(pos.x - box.cx) <= half && Math.abs(pos.z - box.cz) <= half) {
+        top = Math.max(top, box.top);
+      }
+    }
+  }
+  return top;
+}
