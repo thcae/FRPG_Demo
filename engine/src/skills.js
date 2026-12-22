@@ -4,8 +4,7 @@
    going upward into the sky (one left, one right), with one passive and
    one active upgrade per branch. Nodes are billboard planes that always
    face the camera, so the tree reads clearly from any angle.
-   Nodes are clickable: the selected node highlights and a small HTML
-   panel shows its name/type/description. No actual game effects yet.
+   Nodes are clickable: the selected node highlights and a small HTML panel shows its name/type/description. Passives cost 2 lvl points, actives cost 3 lvl points; unlocked skills can be dragged into the hotbar and used.
    ==================================================================== */
 import * as THREE from 'three';
 import { ctx, state } from './state.js';
@@ -27,7 +26,7 @@ const BRANCH_NODES = [
 ];
 
 const SKILL_NAMES = {
-  fire: ['Emberflow', 'Inferno', 'Cinder Blessing', 'Flame Surge'],
+  fire: ['Emberflow', 'Inferno', 'Cinder Blessing', 'Flame Wall'],
   frost: ['Cryo Veil', 'Frost Nova', 'Chill Aura', 'Glacial Ward'],
   arcane: ['Arcanic Flow', 'Mana Burst', 'Eye-Lash', 'Eyefall'],
   nature: ['Verdant Grace', 'Thorn Grasp', 'Bloom', 'Emerald Surge'],
@@ -38,7 +37,7 @@ const SKILL_DESCS = {
     'Passive — your attacks ignite the foe, dealing ongoing burn damage.',
     'Active — a roaring blaze erupts on the battlefield, searing everything nearby.',
     'Passive — a warm ember aura shields you from the cold of the world.',
-    'Active — a brief fire buff that sharpens your strikes and ignites your weapon.',
+    'Active — choose 2 points on the ground and create a wall of fire dealing damage.',
   ],
   frost: [
     'Passive — a frost veil slows and chills foes who close in on you.',
@@ -86,6 +85,48 @@ function buildNodeData() {
   return perEye;
 }
 const NODE_DATA = buildNodeData();
+
+/* ---- icon / cost / unlock state ----
+ * Passives cost 2 lvl points, actives cost 3. Flame Wall is the fire-right-active node. */
+const SKILL_ICONS = {
+  fire: '🔥', frost: '❄', arcane: '✦', nature: '🌿', holy: '☀',
+};
+function skillCostFor(node) { return node.type === 'passive' ? 2 : 3; }
+
+function isSkillUnlocked(id) { return !!state.unlockedSkills[id]; }
+
+function unlockSkillNode(node) {
+  if (isSkillUnlocked(node.id)) return false;
+  const cost = skillCostFor(node);
+  if (state.playerLvlPoints < cost) return false;
+  state.playerLvlPoints -= cost;
+  state.unlockedSkills[node.id] = true;
+  return true;
+}
+
+// List of unlocked skill nodes (id, name, desc, type, branch, level, eye, color, icon)
+function unlockedSkillsList() {
+  const out = [];
+  for (const key of Object.keys(NODE_DATA)) {
+    for (const node of NODE_DATA[key]) {
+      if (isSkillUnlocked(node.id)) {
+        out.push({ id: node.id, name: node.name, desc: node.desc, type: node.type, branch: node.branch, level: node.level, eye: key, color: node.color, icon: SKILL_ICONS[key] || '✦' });
+      }
+    }
+  }
+  return out;
+}
+
+export function skillCost(id) { const node = (NODE_DATA[id.split('-')[0]] || []).find(n => n.id === id); return node ? skillCostFor(node) : 0; }
+export function isUnlocked(id) { return !!state.unlockedSkills[id]; }
+export function unlockSkill(id) {
+  const node = (NODE_DATA[id.split('-')[0]] || []).find(n => n.id === id);
+  if (!node) return false;
+  return unlockSkillNode(node);
+}
+export function unlockedSkills() { return unlockedSkillsList(); }
+export function skillIcon(id) { const eye = (id || '').split('-')[0]; return SKILL_ICONS[eye] || '✦'; }
+
 
 /* ---- per-node canvas textures (glyph + label) ---- */
 const glyphCache = {};
@@ -266,7 +307,7 @@ function ensurePanel() {
   panelEl = document.createElement('div');
   panelEl.id = 'skill-panel';
   panelEl.className = 'skill-panel';
-  panelEl.innerHTML = '<div class="skill-panel-head">✦</div><div class="skill-panel-name"></div><div class="skill-panel-type"></div><div class="skill-panel-desc"></div>';
+  panelEl.innerHTML = '<div class="skill-panel-head">✦</div><div class="skill-panel-name"></div><div class="skill-panel-type"></div><div class="skill-panel-desc"></div><div class="skill-panel-cost"></div><button class="skill-panel-unlock" type="button">Unlock</button>';
   panelEl.style.display = 'none';
   document.body.appendChild(panelEl);
   return panelEl;
@@ -361,6 +402,29 @@ function updatePanel() {
   type.textContent = p.type.toUpperCase() + ' · ' + selected.tree.def.key.toUpperCase();
   type.style.color = p.type === 'active' ? '#ffe98f' : (p.type === 'root' ? '#f4ecff' : '#9fd8a0');
   desc.textContent = p.desc;
+  const costRow = el.querySelector('.skill-panel-cost');
+  const unlockBtn = el.querySelector('.skill-panel-unlock');
+  const isRoot = p.type === 'root';
+  const unlocked = !isRoot && isSkillUnlocked(p.id);
+  const cost = !isRoot ? skillCostFor(p) : 0;
+  if (isRoot) {
+    costRow.textContent = '';
+    unlockBtn.style.display = 'none';
+  } else if (unlocked) {
+    costRow.textContent = '✦ Unlocked';
+    unlockBtn.style.display = 'none';
+  } else {
+    costRow.textContent = `${p.type === 'passive' ? 'Passive' : 'Active'} · ${cost} lvl points`;
+    unlockBtn.style.display = '';
+    unlockBtn.textContent = `Unlock (${cost} pts)`;
+    unlockBtn.disabled = state.playerLvlPoints < cost;
+    unlockBtn.onclick = () => {
+      if (unlockSkillNode(p)) {
+        // clear selection-highlight state and refresh panel
+        updatePanel();
+      }
+    };
+  }
   const mw = window.innerWidth, mh = window.innerHeight;
   el.style.left = Math.max(120, Math.min(mw - 220, x)) + 'px';
   el.style.top = Math.max(30, Math.min(mh - 60, y - 30)) + 'px';

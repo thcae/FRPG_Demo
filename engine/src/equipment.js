@@ -14,6 +14,7 @@ import * as THREE from 'three';
 import { ctx, state, addEffect } from './state.js';
 import { selectedItem, selectedSlot, setHotbarSlot, removeOneItemFromInventory } from './ui.js';
 import { notify } from './resources.js';
+import { activateFlameWall } from './flamewall.js';
 
 /* ---- weapon / tool definitions: damage (base), range, cooldown ---- */
 function toolDef(tier) {
@@ -58,6 +59,13 @@ function scaledDamage(base) {
 export function useHeldEquipment() {
   const entry = selectedItem();
   if (state.attackCd > 0) return false;
+
+  // Held skill: activate it (Flame Wall enters targeting mode)
+  if (entry && entry.skill) {
+    if (entry.id === 'fire-right-active-2') return activateFlameWall();
+    notify(`<span class="toast-kind">⛔</span> ${entry.id} is not usable yet`, false);
+    return false;
+  }
 
   // Nothing held: bare punch
   if (!entry) {

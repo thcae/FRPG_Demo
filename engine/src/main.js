@@ -34,6 +34,8 @@ import { loadMap, loadMapIndex, saveMap, loadEditorMapFile, createMap, renameMap
 import { makeDoorInstance, toggleDoor, updateDoors, isDoorInstance, DOOR_OPEN_ANGLE } from './doors.js';
 import { preloadPlacementModels, enterPlacement, exitPlacement, isPlacementOpen, updatePlacement, placeCurrent, mouseNdc, rotatePlacement, serializeEditorMap, loadEditorBuildings, loadEditorModels, loadEditorChests, loadEditorNPCs, loadEditorEnemies, clearEditorNonBuildings } from './placement.js';
 import { addEmitter, removeEmitter, clearParticles, updateParticles, makeEmitterSpec } from './particles.js';
+import { updateFire } from './fire.js';
+import { isFlameWallTargeting, beginFlameWallPoint, cancelFlameWallTargeting, updateFlameWall, updateFlameWallPreview } from './flamewall.js';
 import { initWeather, updateWeather, clearWeather, getWeatherLabel } from './weather.js';
 import { installDebugHook } from './debug.js';
 
@@ -2000,6 +2002,12 @@ function init() {
       }
       return;
     }
+    // Flame Wall targeting mode: LMB sets a ground point, RMB cancels
+    if (isFlameWallTargeting()) {
+      if (e.button === 0) { beginFlameWallPoint(e.clientX, e.clientY); }
+      else if (e.button === 2) { cancelFlameWallTargeting(); }
+      return;
+    }
     if (ui.isGrabbed() && e.button === controls.equipment.mouseButton) {
       // mouse 1 while the mouse is captured: use the currently held equipment
       useHeldEquipment();
@@ -2241,6 +2249,7 @@ function init() {
       state.debugHitboxes = !state.debugHitboxes;
     }
     if (k === controls.camera.toggleKey) state.cameraFov = state.cameraFov === controls.camera.fovDefault ? controls.camera.fovToggle : controls.camera.fovDefault;
+    if (k === 'Escape' && isFlameWallTargeting()) { cancelFlameWallTargeting(); return; }
     if (k === ' ') e.preventDefault();
     // hotbar 1-0: a different slot switches the held item; the currently
     // held slot activates the item (attack / use) — also in grabbed mode
@@ -2518,6 +2527,10 @@ function animate() {
   if (!paused) {
     updateWeather(dt);
     updateParticles(dt);
+    updateFire(dt, ctx.camera);
+    updateFlameWall(dt);
+    updateFlameWallPreview();
+    if (ui && ui.updateFlameWallHint) ui.updateFlameWallHint();
     if (ui && ui.tickSmithy) ui.tickSmithy(dt);
     if (ui && ui.tickCrafting) ui.tickCrafting(dt);
     if (!state.lvlMode) for (const npc of ctx.npcs) updateNPC(npc, dt, npc === activeNPC);

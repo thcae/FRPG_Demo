@@ -285,7 +285,7 @@ export function isPlacementOpen() {
   return !!ghostItem;
 }
 
-function sampleGroundY(x, z) {
+export function sampleGroundY(x, z) {
   if (typeof ctx.getGroundHeight === 'function') {
     const h = ctx.getGroundHeight(x, z);
     if (Number.isFinite(h)) return h;

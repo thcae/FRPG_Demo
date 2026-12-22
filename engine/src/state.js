@@ -81,6 +81,9 @@ export const state = {
   questProgress: {},
   enemyRespawnTimer: 0,
   ingameTime: 1.4 * 3600 - 15 * 60, // starts 15 ingame minutes before sunrise (sunrise at 1.5h)
+  unlockedSkills: {},
+  flameWallTargeting: null,  // { points: [{x,z}] } while in 2-point targeting mode
+  flameWalls: [],          // active flame-wall handles { flames, emitters, origin, duration, remaining, tick }
 };
 
 /* ---- engine context (renderer/scene/camera/entities) ---- */
@@ -115,6 +118,7 @@ export const ctx = {
   placedModels: [],
   editorEnemies: [],
   placedGeometry: [],   // committed geometry groups (collision + scene)
+  fires: [],            // fire effect handles (flame billboards + particle emitters)
   brush: null,                // brushed grass instanced meshes
   map: null,
 };
@@ -195,6 +199,15 @@ export function spendPlayerLvlPoint(stat) {
     state.playerMaxHp += 10;
     state.playerHp = Math.min(state.playerMaxHp, state.playerHp + 10);
   }
+  return true;
+}
+
+/* ---- skill unlock spending ----
+ * Skills cost lvl points: passives 2 pts, actives 3 pts.
+ * Spent on unlocking a skill node in the lvl menu. */
+export function spendSkillPoints(cost) {
+  if (state.playerLvlPoints < cost) return false;
+  state.playerLvlPoints -= cost;
   return true;
 }
 

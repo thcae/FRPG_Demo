@@ -11,6 +11,7 @@ import { state, ctx, STAMINA_MAX, xpForLevel, INGAME_DAY_SECONDS, INGAME_DAY_HOU
 import { setWeatherOverride, clearWeatherOverride, isWeatherOverride, WEATHER_TIERS, getWeatherTier } from './weather.js';
 import { getQuestDef, questProgress, questComplete, normalizeQuest, questLabel, questDesc, QUEST_TYPES, makeGatherQuest, makeHeadhunterQuest, makeDeliveryQuest } from './quests.js';
 import { enterPlacement, exitPlacement, isPlacementOpen } from './placement.js';
+import { unlockedSkills, skillIcon, isUnlocked } from './skills.js';
 import { interruptOnToolSwitch } from './mining.js';
 import { setNPCGender } from './entities.js';
 
@@ -78,7 +79,9 @@ const STACKABLE_RESOURCES = new Set([
 ]);
 
 const inv = [];                    // flat 5*20 = 100 slots (index -> { id, count } or null)
-const hotbar = [];                 // 10 slots -> { invIndex } or null (links to inventory)
+const hotbar = [];                 // 10 slots -> { invIndex } or { skillIndex } or null (links to inventory)
+let skills = [];                  // unlocked skill collection (index -> { id, name, desc, type, branch, level, eye, color, icon })
+let invTab = 'items';             // 'items' | 'skills'
 
 function isStackable(itemId) { return STACKABLE_RESOURCES.has(itemId); }
 let currentPage = 1;
@@ -195,6 +198,11 @@ export function removeQtyItemFromInventory(itemId, qty) {
 export function selectedTool() {
   const entry = hotbar[hotbarSel];
   if (!entry) return null;
+  if (entry.skillIndex != null) {
+    const sk = skills[entry.skillIndex];
+    if (!sk) return null;
+    return { id: sk.id, name: sk.name, icon: sk.icon, cls: 'skill', skill: true, type: sk.type };
+  }
   const slot = inv[entry.invIndex];
   return slot ? ITEMS[slot.id] : null;
 }
@@ -214,6 +222,10 @@ export function setHotbarSlot(i) {
 export function selectedItem() {
   const entry = hotbar[hotbarSel];
   if (!entry) return null;
+  if (entry.skillIndex != null) {
+    const sk = skills[entry.skillIndex];
+    return sk ? { id: sk.id, count: 1, skill: true, type: sk.type } : null;
+  }
   const slot = inv[entry.invIndex];
   return slot ? { id: slot.id, count: slot.count } : null;
 }
@@ -404,6 +416,10 @@ export function createUI(canvas) {
   panel.innerHTML = `
     <div class="inv-header"><h2>Inventory</h2><button class="inv-close">✕</button></div>
     <div class="inv-gold" id="inv-gold"><span class="inv-gold-icon">🪙</span><span class="inv-gold-amount">0</span></div>
+    <div class="inv-tabs">
+      <button class="inv-tab active" data-tab="items">Items</button>
+      <button class="inv-tab" data-tab="skills">Skills</button>
+    </div>
     <div class="inv-pages">
       <button class="inv-page-btn" data-page="prev">◀</button>
       <span class="inv-page-label"></span>
@@ -413,6 +429,16 @@ export function createUI(canvas) {
     <div class="inv-pages-row"></div>`;
   uiEl.appendChild(panel);
   makeDraggable(panel);
+
+  /* Tab buttons (Items / Skills) */
+  const tabRow = panel.querySelector('.inv-tabs');
+  tabRow.addEventListener('click', (e) => {
+    const b = e.target.closest('.inv-tab');
+    if (!b) return;
+    invTab = b.dataset.tab;
+    tabRow.querySelectorAll('.inv-tab').forEach(x => x.classList.toggle('active', x.dataset.tab === invTab));
+    renderInventory();
+  });
 
   /* Page buttons 1..5 */
   const pagesRow = panel.querySelector('.inv-pages-row');
@@ -519,6 +545,11 @@ export function createUI(canvas) {
   function getHotbarItem(slot) {
     const entry = hotbar[slot];
     if (!entry) return null;
+    if (entry.skillIndex != null) {
+      const sk = skills[entry.skillIndex];
+      if (!sk) return null;
+      return { id: sk.id, name: sk.name, icon: sk.icon, cls: 'skill', skill: true, color: sk.color, type: sk.type };
+    }
     const slotInv = inv[entry.invIndex];
     return slotInv ? ITEMS[slotInv.id] : null;
   }
@@ -526,6 +557,7 @@ export function createUI(canvas) {
   function getHotbarStack(slot) {
     const entry = hotbar[slot];
     if (!entry) return null;
+    if (entry.skillIndex != null) return { id: skills[entry.skillIndex]?.id, count: 1 };
     return inv[entry.invIndex] || null;
   }
 
@@ -536,6 +568,7 @@ export function createUI(canvas) {
       const stack = getHotbarStack(i);
       const glyphEl = cell.querySelector('.glyph');
       glyphEl.textContent = item ? item.icon : '';
+      glyphEl.style.color = item && item.color ? item.color : '';
       let badge = cell.querySelector('.stack');
       if (stack && stack.count > 1) {
         if (!badge) { badge = document.createElement('span'); badge.className = 'stack'; cell.appendChild(badge); }
@@ -576,7 +609,8 @@ export function createUI(canvas) {
     const cell = e.target.closest('.hotbar-cell');
     if (!cell) return;
     const slot = parseInt(cell.dataset.slot, 10);
-    if (!hotbar[slot]) return;
+    const entry = hotbar[slot];
+    if (!entry) return;
     e.dataTransfer.setData('application/x-hotbar', String(slot));
     e.dataTransfer.effectAllowed = 'move';
   });
@@ -585,9 +619,42 @@ export function createUI(canvas) {
   const grid = panel.querySelector('.inv-grid');
 
   function renderInventory() {
-    const start = (currentPage - 1) * controls.inventory.slotsPerPage;
     const goldAmount = panel.querySelector('#inv-gold .inv-gold-amount');
+    const pagesEl = panel.querySelector('.inv-pages');
+    pagesRow.style.display = invTab === 'items' ? '' : 'none';
+    panel.querySelector('.inv-tabs').querySelectorAll('.inv-tab').forEach(x => x.classList.toggle('active', x.dataset.tab === invTab));
+    if (invTab === 'skills') {
+      const goldWrap = panel.querySelector('#inv-gold');
+      const pagesEl = panel.querySelector('.inv-pages');
+      if (goldWrap) goldWrap.style.display = 'none';
+      if (pagesEl) pagesEl.style.display = 'none';
+      // sync the skill collection with unlock state (grow-only; never removed)
+      const fresh = unlockedSkills();
+      for (let i = skills.length - 1; i >= 0; i--) {
+        if (!isUnlocked(skills[i].id)) skills.splice(i, 1);
+      }
+      for (const sk of fresh) {
+        if (!skills.some(x => x.id === sk.id)) skills.push(sk);
+      }
+      const gridLabel = panel.querySelector('.inv-page-label');
+      if (gridLabel) gridLabel.textContent = `${skills.length} skill(s) unlocked`;
+      grid.innerHTML = '';
+      for (let i = 0; i < skills.length; i++) {
+        const sk = skills[i];
+        const cell = document.createElement('div');
+        cell.className = 'inv-cell skill-cell filled';
+        cell.dataset.index = String(i);
+        cell.draggable = true;
+        cell.innerHTML = `<span class="glyph" style="color:${sk.color}">${sk.icon}</span><span class="name">${sk.name}</span><span class="name-sub">${sk.type} · ${sk.eye}</span>`;
+        grid.appendChild(cell);
+      }
+      return;
+    }
+    const goldWrap = panel.querySelector('#inv-gold');
+    if (goldWrap) goldWrap.style.display = '';
+    if (pagesEl) pagesEl.style.display = '';
     if (goldAmount) goldAmount.textContent = `${state.gold}`;
+    const start = (currentPage - 1) * controls.inventory.slotsPerPage;
     grid.innerHTML = '';
     for (let i = 0; i < controls.inventory.slotsPerPage; i++) {
       const idx = start + i;
@@ -609,7 +676,12 @@ export function createUI(canvas) {
   grid.addEventListener('dragstart', (e) => {
     const cell = e.target.closest('.inv-cell');
     if (!cell) return;
-    e.dataTransfer.setData('application/x-inventory', cell.dataset.index);
+    const isSkill = invTab === 'skills' && cell.classList.contains('skill-cell');
+    if (isSkill) {
+      e.dataTransfer.setData('application/x-skills', cell.dataset.index);
+    } else {
+      e.dataTransfer.setData('application/x-inventory', cell.dataset.index);
+    }
     e.dataTransfer.effectAllowed = 'move';
   });
 
@@ -633,6 +705,28 @@ export function createUI(canvas) {
     const targetIdx = parseInt(cell.dataset.index, 10);
     const fromInv = parseInt(e.dataTransfer.getData('application/x-inventory'), 10);
     const fromHotbar = parseInt(e.dataTransfer.getData('application/x-hotbar'), 10);
+    const fromSkills = parseInt(e.dataTransfer.getData('application/x-skills'), 10);
+    if (e.dataTransfer.getData('application/x-skills') !== '' && !Number.isNaN(fromSkills)) {
+      if (invTab !== 'skills') return;
+      // capture old index -> skill id before swap
+      const oldIds = skills.map(sk => (sk && sk.id) || null);
+      const from = skills[fromSkills];
+      const existing = skills[targetIdx];
+      skills[targetIdx] = from;
+      skills[fromSkills] = existing || null;
+      // remap hotbar skill entries to the fresh index of their skill id
+      for (let s = 0; s < hotbar.length; s++) {
+        const e2 = hotbar[s];
+        if (e2 && e2.skillIndex != null) {
+          const skillId = oldIds[e2.skillIndex];
+          const newIdx = skillId ? skills.findIndex(x => x && x.id === skillId) : -1;
+          hotbar[s] = newIdx >= 0 ? { skillIndex: newIdx } : null;
+        }
+      }
+      renderHotbar();
+      renderInventory();
+      return;
+    }
     if (e.dataTransfer.getData('application/x-inventory') !== '' && !Number.isNaN(fromInv)) {
       // swap / move inventory item
       const from = inv[fromInv];
@@ -649,7 +743,13 @@ export function createUI(canvas) {
       if (hotbar[fromHotbar]) {
         const entry = hotbar[fromHotbar];
         hotbar[fromHotbar] = null;
-        if (inv[targetIdx] === null && inv[entry.invIndex] !== null) {
+        if (entry.skillIndex != null && invTab === 'skills') {
+          // hotbar skill → skill cell: unlink, keep skill
+          if (skills[targetIdx] === null && skills[entry.skillIndex] !== null) {
+            skills[targetIdx] = skills[entry.skillIndex];
+            skills[entry.skillIndex] = null;
+          }
+        } else if (entry.invIndex != null && inv[targetIdx] === null && inv[entry.invIndex] !== null) {
           inv[targetIdx] = inv[entry.invIndex];
           inv[entry.invIndex] = null;
         }
@@ -679,7 +779,15 @@ export function createUI(canvas) {
     const slot = parseInt(cell.dataset.slot, 10);
     const fromInv = e.dataTransfer.getData('application/x-inventory');
     const fromHotbar = e.dataTransfer.getData('application/x-hotbar');
-    if (fromInv !== '') {
+    const fromSkills = e.dataTransfer.getData('application/x-skills');
+    if (fromSkills !== '') {
+      const idx = parseInt(fromSkills, 10);
+      if (skills[idx] !== null) {
+        hotbar[slot] = { skillIndex: idx };
+        if (slot !== hotbarSel) interruptOnToolSwitch();
+        hotbarSel = slot;
+      }
+    } else if (fromInv !== '') {
       const idx = parseInt(fromInv, 10);
       if (inv[idx] !== null) {
         hotbar[slot] = { invIndex: idx };
@@ -2544,6 +2652,25 @@ export function createUI(canvas) {
     setInventoryOpen(open);
   }
 
+  /* ---- Flame Wall targeting hint ---- */
+  const flameWallHintEl = document.createElement('div');
+  flameWallHintEl.id = 'flame-wall-hint';
+  flameWallHintEl.style.display = 'none';
+  uiEl.appendChild(flameWallHintEl);
+
+  function setFlameWallHint(text) {
+    if (!text) { flameWallHintEl.style.display = 'none'; return; }
+    flameWallHintEl.textContent = text;
+    flameWallHintEl.style.display = '';
+  }
+
+  function updateFlameWallHint() {
+    const t = state?.flameWallTargeting;
+    if (!t) { flameWallHintEl.style.display = 'none'; return; }
+    flameWallHintEl.textContent = t.points.length === 0 ? 'Flame Wall — click ground to set the first point' : 'Flame Wall — click ground to set the second point (Esc to cancel)';
+    flameWallHintEl.style.display = '';
+  }
+
   /* ---- mouse grab/unhide ---- */
   let grabbed = false;
   function setGrabbed(grab) {
@@ -2564,7 +2691,7 @@ export function createUI(canvas) {
     if (idx >= 0) selectSlot(idx);
   }
 
-  refreshFn = () => { renderHotbar(); renderInventory(); renderNPCPanel(); renderNPCEditorPanel(); renderEnemyEditorPanel(); renderChestEditorPanel(); renderEditorInventoryPanel(); renderSmithyPanel(); renderCraftingPanel(); renderBuildPanel(); renderTimeWeatherPanel(); renderHP(); renderStamina(); renderEffects(); renderXP(); renderMana(); };
+  refreshFn = () => { renderHotbar(); renderInventory(); renderNPCPanel(); renderNPCEditorPanel(); renderEnemyEditorPanel(); renderChestEditorPanel(); renderEditorInventoryPanel(); renderSmithyPanel(); renderCraftingPanel(); renderBuildPanel(); renderTimeWeatherPanel(); renderHP(); renderStamina(); renderEffects(); renderXP(); renderMana(); updateFlameWallHint(); };
 
   renderHotbar();
   renderInventory();
@@ -2606,6 +2733,8 @@ export function createUI(canvas) {
     setInventoryOpen,
     isInventoryOpen,
     setGrabbed,
+    setFlameWallHint,
+    updateFlameWallHint,
     isGrabbed,
     handleKey,
     toggleInventory() { setInventoryOpen(!isOpen); return isOpen; },
