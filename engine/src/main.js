@@ -9,7 +9,7 @@
 import * as THREE from 'three';
 import { controls } from './controls.js';
 import { createUI } from './ui.js';
-import { ctx, state, xpForLevel, TIME_SCALE, INGAME_DAY_SECONDS, INGAME_DAY_HOURS, PLAYER_HEIGHT, MAP_SIZE } from './state.js';
+import { ctx, state, xpForLevel, TIME_SCALE, INGAME_DAY_SECONDS, INGAME_DAY_HOURS, PLAYER_HEIGHT, MAP_SIZE, GROUND_Y } from './state.js';
 import { createTerrain, buildProceduralHero, loadPlayerModel } from './world.js';
 import { loadBrush, clearBrush, updateGrass } from './grass.js';
 import { applyPhysics, reset } from './player.js';
@@ -343,8 +343,20 @@ function clearPlacedGeometry() {
     ctx.scene.remove(item.group);
     if (geoPlacedScene) geoPlacedScene.remove(item.group);
     if (ctx.placedGeometry) ctx.placedGeometry.splice(ctx.placedGeometry.indexOf(item.group), 1);
+    if (item.overlayGroup) {
+      ctx.scene.remove(item.overlayGroup);
+      for (const lane of item.overlayGroup.children) {
+        lane.geometry.dispose();
+        lane.material.dispose();
+      }
+    }
+    item.overlayGroup = null;
+    item.canvases = null;
+    item.faceTextures = null;
+    item.strokes = [];
   }
   placedGeometry.length = 0;
+  clearGroundStrokes();
 }
 
 function makePlacedBox(center, size, texture) {
@@ -366,7 +378,9 @@ function makePlacedBox(center, size, texture) {
     top: center.y + size.y / 2,
   };
   ctx.placedGeometry.push(group);
-  placedGeometry.push({ center: { ...center }, size: { ...size }, texture, group });
+  const item = { center: { ...center }, size: { ...size }, texture, group, strokes: [] };
+  placedGeometry.push(item);
+  ensureOverlay(item);
 }
 
 function commitPendingBox() {
@@ -379,7 +393,12 @@ function commitPendingBox() {
 }
 
 function snapshotPlacedGeometry() {
-  return placedGeometry.map(item => ({ x: item.center.x, y: item.center.y, z: item.center.z, sx: item.size.x, sy: item.size.y, sz: item.size.z, texture: item.texture }));
+  return placedGeometry.map(item => ({
+    x: item.center.x, y: item.center.y, z: item.center.z,
+    sx: item.size.x, sy: item.size.y, sz: item.size.z,
+    texture: item.texture,
+    textureStrokes: (item.strokes || []).map(s => ({ face: s.face, texture: s.texture, width: s.width, points: s.points.map(p => ({ u: p.u, v: p.v })) })),
+  }));
 }
 
 function restorePlacedGeometry(defs) {
@@ -391,6 +410,12 @@ function restorePlacedGeometry(defs) {
     const texture = d.texture || 'stone_tile';
     ensureTexture(texture);
     makePlacedBox(center, size, texture);
+    const item = placedGeometry[placedGeometry.length - 1];
+    if (item) {
+      const strokes = d.textureStrokes || [];
+      item.strokes = strokes.map(s => ({ face: s.face, texture: s.texture, width: s.width || 0.35, points: (s.points || []).map(p => ({ u: p.u || 0, v: p.v || 0 })) }));
+      redrawOverlay(item);
+    }
   }
 }
 
@@ -871,6 +896,7 @@ function loadEntities(map) {
     loadEditorModels(map);
   }
   restorePlacedGeometry(map.geometry);
+  restoreGroundStrokes(map.groundTextureStrokes);
   loadBrushFromMap(map);
   state.enemyRespawnTimer = 0;
   console.log('[engine] entities loaded for', map.name, '— enemy/NPCs/chests/trees/rocks/ores/workbenches/ovens placed');
@@ -883,6 +909,7 @@ async function loadIntoEditor(map) {
   editorLoadedName = map?.name || null;
   ctx.map = map;
   restorePlacedGeometry(map.geometry);
+  restoreGroundStrokes(map.groundTextureStrokes);
   loadBrushFromMap(map);
   const isEditorMap = !!(map.placedBuildings || map.models || map.enemies);
   let n = 0, m = 0;
@@ -1192,9 +1219,24 @@ let brushDrag = null;
 let brushLastPaint = null;
 const BRUSH_SHADERS = [
   { name: 'grass', label: 'Grass' },
+  { name: 'texture', label: 'Texture' },
 ];
 let brushShader = 'grass';
 const brushConfig = { size: 4.0, count: 40, scale: 1.0, variant: 'auto' };
+const textureBrushConfig = { width: 0.35, textureName: 'stone_tile' };
+let texturePreviewPoint = null;   // live uncommitted stroke state (current face UV path)
+const TEXTURE_OVERLAY_SIZE = 1024;  // per-face canvas resolution (matches the base texture)
+
+// 6 box faces: [rot, scaleX, scaleY, normal, uv(lx,ly,lz) -> [u,v]]
+const TEXTURE_FACE_SPECS = [
+  { key: '+x', rot: [0, Math.PI / 2, 0],  scale: ['z', 'y'], normal: [1, 0, 0], uv: (lx, ly, lz) => [0.5 - lz, 0.5 + ly] },
+  { key: '-x', rot: [0, -Math.PI / 2, 0], scale: ['z', 'y'], normal: [-1, 0, 0], uv: (lx, ly, lz) => [0.5 + lz, 0.5 + ly] },
+  { key: '+y', rot: [-Math.PI / 2, 0, 0], scale: ['x', 'z'], normal: [0, 1, 0], uv: (lx, ly, lz) => [0.5 + lx, 0.5 - lz] },
+  { key: '-y', rot: [Math.PI / 2, 0, 0],  scale: ['x', 'z'], normal: [0, -1, 0], uv: (lx, ly, lz) => [0.5 + lx, 0.5 + lz] },
+  { key: '+z', rot: [0, 0, 0],             scale: ['x', 'y'], normal: [0, 0, 1], uv: (lx, ly, lz) => [0.5 + lx, 0.5 + ly] },
+  { key: '-z', rot: [Math.PI, 0, 0],       scale: ['x', 'y'], normal: [0, 0, -1], uv: (lx, ly, lz) => [0.5 + lx, 0.5 - ly] },
+];
+
 
 function pickBrushBlades(variant) {
   if (variant === 'auto') {
@@ -1231,6 +1273,313 @@ function brushSurfacePoint(clientX, clientY) {
   return hit.point;
 }
 
+/* ---- texture brush: free-hand strokes over placed geometry ---- */
+function getOverlayImage(textureName) {
+  const tex = textureCache[textureName];
+  if (!tex) return null;
+  return tex.image || tex.source?.data || null;
+}
+
+// Scale the texture image so one tile covers GEO_DEFAULT_DEPTH world units,
+// matching the triplanar tiling used on the base geometry.
+function scaleOverlayPattern(ctx2d, img, pixelsPerWorld) {
+  if (!img) return null;
+  const pattern = ctx2d.createPattern(img, 'repeat');
+  if (pattern && img.width > 0 && img.height > 0) {
+    const sx = (GEO_DEFAULT_DEPTH * pixelsPerWorld) / img.width;
+    const sy = (GEO_DEFAULT_DEPTH * pixelsPerWorld) / img.height;
+    if (typeof DOMMatrix !== 'undefined') pattern.setTransform(new DOMMatrix().scale(sx, sy));
+    else pattern.setTransform({ a: sx, b: 0, c: 0, d: sy, e: 0, f: 0 });
+  }
+  return pattern;
+}
+
+function ensureOverlay(item) {
+  if (item.overlayGroup) return item.overlayGroup;
+  const size = item.size;
+  const group = new THREE.Group();
+  group.position.set(item.center.x, item.center.y, item.center.z);
+  item.canvases = {};
+  item.faceTextures = {};
+  for (const face of TEXTURE_FACE_SPECS) {
+    const canvas = document.createElement('canvas');
+    canvas.width = TEXTURE_OVERLAY_SIZE;
+    canvas.height = TEXTURE_OVERLAY_SIZE;
+    item.canvases[face.key] = canvas;
+    const tex = new THREE.CanvasTexture(canvas);
+    tex.colorSpace = THREE.SRGBColorSpace;
+    tex.flipY = false;
+    tex.generateMipmaps = false;
+    tex.wrapS = tex.wrapT = THREE.ClampToEdgeWrapping;
+    item.faceTextures[face.key] = tex;
+    const mat = new THREE.MeshStandardMaterial({
+      map: tex, transparent: true, roughness: 0.9, metalness: 0.0,
+      alphaTest: 0.05, depthWrite: false, polygonOffset: true,
+      polygonOffsetFactor: -2, polygonOffsetUnits: -2,
+    });
+    const plane = new THREE.Mesh(new THREE.PlaneGeometry(1, 1), mat);
+    plane.rotation.set(face.rot[0], face.rot[1], face.rot[2]);
+    plane.scale.set(size[face.scale[0]], size[face.scale[1]], 1);
+    const nrm = face.normal;
+    plane.position.set(
+      nrm[0] * (size.x / 2 + 0.02),
+      nrm[1] * (size.y / 2 + 0.02),
+      nrm[2] * (size.z / 2 + 0.02)
+    );
+    plane.userData.face = face.key;
+    plane.castShadow = false;
+    plane.receiveShadow = false;
+    group.add(plane);
+  }
+  ctx.scene.add(group);
+  item.overlayGroup = group;
+  redrawOverlay(item);
+  return group;
+}
+
+function faceUV(hit, item) {
+  const size = item.size;
+  const lx = (hit.x - item.center.x) / size.x;
+  const ly = (hit.y - item.center.y) / size.y;
+  const lz = (hit.z - item.center.z) / size.z;
+  const abs = [Math.abs(lx), Math.abs(ly), Math.abs(lz)];
+  const axes = ['x', 'y', 'z'];
+  let best = 0;
+  for (let i = 1; i < 3; i++) if (abs[i] > abs[best]) best = i;
+  const axis = axes[best];
+  const side = axis === 'x' ? (lx >= 0 ? '+' : '-') : axis === 'y' ? (ly >= 0 ? '+' : '-') : (lz >= 0 ? '+' : '-');
+  const key = side + axis;
+  const spec = TEXTURE_FACE_SPECS.find(f => f.key === key);
+  if (!spec) return null;
+  const [u, v] = spec.uv(lx, ly, lz);
+  return { key, u: Math.min(1, Math.max(0, u)), v: Math.min(1, Math.max(0, v)) };
+}
+
+function drawFaceStroke(item, faceKey, points, widthWorld, textureName) {
+  if (!points || points.length < 2) return;
+  const spec = TEXTURE_FACE_SPECS.find(f => f.key === faceKey);
+  const faceWidthWorld = item.size[spec.scale[0]];
+  const canvas = item.canvases[faceKey];
+  const ctx2d = canvas.getContext('2d');
+  const pixelsPerWorld = canvas.width / Math.max(0.001, faceWidthWorld);
+  const widthPx = Math.max(2, widthWorld * pixelsPerWorld);
+  const img = getOverlayImage(textureName);
+  const pattern = scaleOverlayPattern(ctx2d, img, pixelsPerWorld);
+  ctx2d.lineCap = 'round';
+  ctx2d.lineJoin = 'round';
+  ctx2d.lineWidth = widthPx;
+  ctx2d.strokeStyle = pattern || '#b9b0a0';
+  ctx2d.beginPath();
+  ctx2d.moveTo(points[0].u * canvas.width, points[0].v * canvas.height);
+  for (let i = 1; i < points.length; i++) ctx2d.lineTo(points[i].u * canvas.width, points[i].v * canvas.height);
+  ctx2d.stroke();
+}
+
+function redrawOverlay(item, previewStrokes = null) {
+  for (const face of TEXTURE_FACE_SPECS) {
+    const canvas = item.canvases[face.key];
+    const ctx2d = canvas.getContext('2d');
+    ctx2d.clearRect(0, 0, canvas.width, canvas.height);
+    for (const stroke of (item.strokes || [])) {
+      if (stroke.face !== face.key) continue;
+      drawFaceStroke(item, face.key, stroke.points, stroke.width, stroke.texture);
+    }
+    if (previewStrokes) {
+      for (const p of previewStrokes) {
+        if (p.face !== face.key) continue;
+        drawFaceStroke(item, face.key, p.points, p.width, p.texture);
+      }
+    }
+    item.faceTextures[face.key].needsUpdate = true;
+  }
+}
+
+// ---- ground texture brush: free-hand strokes over the terrain ---- */
+const GROUND_OVERLAY_SIZE = 1024;
+let groundCanvas = null;
+let groundTexture = null;
+let groundOverlayGroup = null;
+const groundStrokes = [];
+
+function groundUV(hit) {
+  // world point -> UV over the MAP_SIZE x MAP_SIZE ground plane
+  const u = (hit.x + MAP_SIZE / 2) / MAP_SIZE;
+  const v = (MAP_SIZE / 2 - hit.z) / MAP_SIZE;
+  return { u: Math.min(1, Math.max(0, u)), v: Math.min(1, Math.max(0, v)) };
+}
+
+function ensureGroundOverlay() {
+  if (groundOverlayGroup) return groundOverlayGroup;
+  const group = new THREE.Group();
+  group.position.set(0, GROUND_Y + 0.02, 0);
+  const canvas = document.createElement('canvas');
+  canvas.width = GROUND_OVERLAY_SIZE;
+  canvas.height = GROUND_OVERLAY_SIZE;
+  groundCanvas = canvas;
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.flipY = false;
+  tex.generateMipmaps = false;
+  tex.wrapS = tex.wrapT = THREE.ClampToEdgeWrapping;
+  groundTexture = tex;
+  const mat = new THREE.MeshStandardMaterial({
+    map: tex, transparent: true, roughness: 0.9, metalness: 0.0,
+    alphaTest: 0.05, depthWrite: false, polygonOffset: true,
+    polygonOffsetFactor: -2, polygonOffsetUnits: -2,
+  });
+  const plane = new THREE.Mesh(new THREE.PlaneGeometry(1, 1), mat);
+  plane.rotation.x = -Math.PI / 2;
+  plane.scale.set(MAP_SIZE, MAP_SIZE, 1);
+  plane.userData.face = 'ground';
+  plane.castShadow = false;
+  plane.receiveShadow = false;
+  group.add(plane);
+  ctx.scene.add(group);
+  groundOverlayGroup = group;
+  redrawGroundOverlay(null);
+  return group;
+}
+
+function drawGroundStroke(points, widthWorld, textureName) {
+  if (!points || points.length < 2) return;
+  const canvas = groundCanvas;
+  const ctx2d = canvas.getContext('2d');
+  const pixelsPerWorld = canvas.width / MAP_SIZE;
+  const widthPx = Math.max(2, widthWorld * pixelsPerWorld);
+  const img = getOverlayImage(textureName);
+  const pattern = scaleOverlayPattern(ctx2d, img, pixelsPerWorld);
+  ctx2d.lineCap = 'round';
+  ctx2d.lineJoin = 'round';
+  ctx2d.lineWidth = widthPx;
+  ctx2d.strokeStyle = pattern || '#b9b0a0';
+  ctx2d.beginPath();
+  ctx2d.moveTo(points[0].u * canvas.width, points[0].v * canvas.height);
+  for (let i = 1; i < points.length; i++) ctx2d.lineTo(points[i].u * canvas.width, points[i].v * canvas.height);
+  ctx2d.stroke();
+}
+
+function redrawGroundOverlay(previewStroke = null) {
+  if (!groundCanvas) return;
+  const ctx2d = groundCanvas.getContext('2d');
+  ctx2d.clearRect(0, 0, groundCanvas.width, groundCanvas.height);
+  for (const stroke of groundStrokes) {
+    drawGroundStroke(stroke.points, stroke.width, stroke.texture);
+  }
+  if (previewStroke) {
+    drawGroundStroke(previewStroke.points, previewStroke.width, previewStroke.texture);
+  }
+  if (groundTexture) groundTexture.needsUpdate = true;
+}
+
+function removeGroundOverlay() {
+  if (!groundOverlayGroup) return;
+  ctx.scene.remove(groundOverlayGroup);
+  for (const plane of groundOverlayGroup.children) {
+    plane.geometry.dispose();
+    plane.material.dispose();
+  }
+  groundOverlayGroup = null;
+  groundCanvas = null;
+  groundTexture = null;
+}
+
+function clearGroundStrokes() {
+  groundStrokes.length = 0;
+  removeGroundOverlay();
+}
+
+function snapshotGroundStrokes() {
+  return groundStrokes.map(s => ({
+    texture: s.texture,
+    width: s.width,
+    points: s.points.map(p => ({ u: p.u, v: p.v })),
+  }));
+}
+
+function restoreGroundStrokes(defs) {
+  groundStrokes.length = 0;
+  for (const d of defs || []) {
+    if (!d) continue;
+    groundStrokes.push({
+      texture: d.texture || 'dirt',
+      width: d.width || 0.35,
+      points: (d.points || []).map(p => ({ u: p.u != null ? p.u : 0, v: p.v != null ? p.v : 0 })),
+    });
+  }
+  if (groundStrokes.length) {
+    ensureGroundOverlay();
+    redrawGroundOverlay(null);
+  } else {
+    removeGroundOverlay();
+  }
+}
+
+function textureBrushSurfacePoint(clientX, clientY) {
+  const ndc = new THREE.Vector2((clientX / window.innerWidth) * 2 - 1, -(clientY / window.innerHeight) * 2 + 1);
+  brushRaycaster.setFromCamera(ndc, ctx.camera);
+  const ignore = new Set([...(ctx.brush || [])]);
+  if (brushGhost) ignore.add(brushGhost);
+  for (const root of [ctx.playerGroup, ctx.enemy && ctx.enemy.group, ...(ctx.npcs || []).map(n => n.group),
+                     ...(ctx.chests || []).map(c => c.group), ...(ctx.editorEnemies || []).map(e => e.group),
+                     ctx.firTrees, ctx.oakTrees, ctx.rocks, ctx.ironRocks,
+                     ...Object.values(ctx.oreRocks || {}), ...(ctx.workbenches || []), ...(ctx.smithyOvens || [])]) {
+    if (root) ignore.add(root);
+  }
+  const hits = brushRaycaster.intersectObjects(ctx.scene.children, true);
+  let hit = null;
+  for (const h of hits) {
+    let o = h.object;
+    if (ignore.has(h.object)) continue;
+    let skip = false;
+    while (o) { if (ignore.has(o)) { skip = true; break; } o = o.parent; }
+    if (skip) continue;
+    // ground overlay plane / terrain → ground stroke
+    if (h.object.userData && h.object.userData.face === 'ground') { hit = h; break; }
+    if (h.object === ctx.terrain) { hit = h; break; }
+    // overlay-plane hit → find owning item (plane's parent is the overlay group)
+    if (h.object.userData && h.object.userData.face) {
+      const item = placedGeometry.find(i => i.overlayGroup === h.object.parent);
+      if (!item) continue;
+      hit = h; break;
+    }
+    // box-group hit → find owning item
+    o = h.object;
+    while (o && o !== ctx.scene) {
+      if (o.userData && o.userData.box) {
+        const item = placedGeometry.find(i => i.group === o);
+        if (item) { hit = h; break; }
+      }
+      o = o.parent;
+    }
+    if (hit) break;
+  }
+  if (!hit) return null;
+  // ground hit (terrain or ground overlay plane)
+  if (hit.object === ctx.terrain || (hit.object.userData && hit.object.userData.face === 'ground')) {
+    const uv = groundUV(hit.point);
+    return uv ? { point: hit.point.clone(), ground: true, u: uv.u, v: uv.v } : null;
+  }
+  let o = hit.object;
+  while (o && o !== ctx.scene) {
+    if (o.userData && o.userData.box) {
+      const item = placedGeometry.find(i => i.group === o);
+      if (item) {
+        const uv = faceUV(hit.point, item);
+        return uv ? { point: hit.point.clone(), item, key: uv.key, u: uv.u, v: uv.v } : null;
+      }
+    }
+    if (o.userData && o.userData.face) {
+      const item = placedGeometry.find(i => i.overlayGroup === o.parent);
+      if (item) {
+        const uv = faceUV(hit.point, item);
+        return uv ? { point: hit.point.clone(), item, key: uv.key, u: uv.u, v: uv.v } : null;
+      }
+    }
+    o = o.parent;
+  }
+  return null;
+}
+
 function refreshBrushLabel() {
   const btn = document.getElementById('brush-shader-btn');
   const t = BRUSH_SHADERS.find(x => x.name === brushShader);
@@ -1242,16 +1591,37 @@ function refreshBrushSettings() {
   const countEl = document.getElementById('brush-count');
   const scaleEl = document.getElementById('brush-scale');
   const variantEl = document.getElementById('brush-variant');
+  const textureEl = document.getElementById('brush-texture');
+  const isTexture = brushShader === 'texture';
   if (sizeEl) brushConfig.size = parseFloat(sizeEl.value);
   if (countEl) brushConfig.count = parseInt(countEl.value, 10);
   if (scaleEl) brushConfig.scale = parseFloat(scaleEl.value);
   if (variantEl) brushConfig.variant = variantEl.value;
+  if (textureEl) textureBrushConfig.textureName = textureEl.value;
   const sizeVal = document.getElementById('brush-size-val');
   const countVal = document.getElementById('brush-count-val');
   const scaleVal = document.getElementById('brush-scale-val');
-  if (sizeVal) sizeVal.textContent = `${brushConfig.size.toFixed(1)}m`;
-  if (countVal) countVal.textContent = `${brushConfig.count}`;
-  if (scaleVal) scaleVal.textContent = `${brushConfig.scale.toFixed(1)}×`;
+  const textureVal = document.getElementById('brush-texture-val');
+  if (isTexture) {
+    textureBrushConfig.width = parseFloat(sizeEl && sizeEl.value ? sizeEl.value : 0.35);
+    if (sizeVal) sizeVal.textContent = `${textureBrushConfig.width.toFixed(2)}m`;
+    if (textureVal) textureVal.textContent = textureBrushConfig.textureName;
+    if (countVal) countVal.textContent = '';
+    if (scaleVal) scaleVal.textContent = '';
+  } else {
+    if (sizeVal) sizeVal.textContent = `${brushConfig.size.toFixed(1)}m`;
+    if (countVal) countVal.textContent = `${brushConfig.count}`;
+    if (scaleVal) scaleVal.textContent = `${brushConfig.scale.toFixed(1)}×`;
+    if (textureVal) textureVal.textContent = '';
+  }
+  const countRow = countEl && countEl.closest('label');
+  const scaleRow = scaleEl && scaleEl.closest('label');
+  const variantRow = variantEl && variantEl.closest('label');
+  const textureRow = textureEl && textureEl.closest('label');
+  if (countRow) countRow.style.display = isTexture ? 'none' : '';
+  if (scaleRow) scaleRow.style.display = isTexture ? 'none' : '';
+  if (variantRow) variantRow.style.display = isTexture ? 'none' : '';
+  if (textureRow) textureRow.style.display = isTexture ? '' : 'none';
   if (state.brushMode) updateBrushGhost(brushLastClient.x, brushLastClient.y);
 }
 
@@ -1288,12 +1658,10 @@ function ensureBrushGhost() {
     new THREE.CircleGeometry(1, 48),
     new THREE.MeshBasicMaterial({ color: 0xf3d98c, transparent: true, opacity: 0.16, side: THREE.DoubleSide, depthWrite: false })
   );
-  disc.rotation.x = -Math.PI / 2;
   const ring = new THREE.Mesh(
     new THREE.RingGeometry(0.9, 1.0, 48),
     new THREE.MeshBasicMaterial({ color: 0xf3d98c, transparent: true, opacity: 0.75, side: THREE.DoubleSide, depthWrite: false })
   );
-  ring.rotation.x = -Math.PI / 2;
   group.add(disc);
   group.add(ring);
   group.visible = false;
@@ -1306,17 +1674,55 @@ function ensureBrushGhost() {
 function updateBrushGhost(clientX, clientY) {
   const ghost = ensureBrushGhost();
   brushLastClient = { x: clientX, y: clientY };
+  const isTexture = brushShader === 'texture';
+  if (isTexture) {
+    const hit = textureBrushSurfacePoint(clientX, clientY);
+    if (!hit) { ghost.visible = false; return; }
+    const radius = textureBrushConfig.width;
+    ghost.visible = true;
+    if (hit.ground) {
+      // flat circle lying on the ground plane
+      ghost.rotation.set(-Math.PI / 2, 0, 0);
+      ghost.position.copy(hit.point);
+      ghost.position.y += 0.06;
+      ghost.scale.set(radius, radius, 1);
+    } else {
+      // circle lying in the plane of the faced wall (oriented to its normal)
+      const spec = TEXTURE_FACE_SPECS.find(f => f.key === hit.key);
+      if (spec) {
+        ghost.rotation.set(spec.rot[0], spec.rot[1], spec.rot[2]);
+        // ghost sits on the face surface (the overlay plane is offset 0.02 along
+        // the normal): pull it back to the box surface, then sit slightly above it.
+        ghost.position.copy(hit.point);
+        ghost.position.x -= spec.normal[0] * 0.02;
+        ghost.position.y -= spec.normal[1] * 0.02;
+        ghost.position.z -= spec.normal[2] * 0.02;
+        ghost.position.x += spec.normal[0] * 0.06;
+        ghost.position.y += spec.normal[1] * 0.06;
+        ghost.position.z += spec.normal[2] * 0.06;
+      } else {
+        ghost.rotation.set(-Math.PI / 2, 0, 0);
+        ghost.position.copy(hit.point);
+        ghost.position.y += 0.06;
+      }
+      ghost.scale.set(radius, radius, 1);
+    }
+    const color = 0xf3d98c;
+    ghost.children[0].material.color.set(color);
+    ghost.children[1].material.color.set(color);
+    return;
+  }
   const hit = brushSurfacePoint(clientX, clientY);
   if (!hit) { ghost.visible = false; return; }
-  // is this spot blocked (already brushed)?
-  const existing = brushClumps.concat(brushPreview);
   const radius = brushConfig.size;
+  const existing = brushClumps.concat(brushPreview);
   const blocked = existing.length >= BRUSH_MAX_CLUMPS
     || existing.some(c => Math.hypot(c.x - hit.x, c.z - hit.z) < radius * 0.9);
   ghost.visible = true;
+  ghost.rotation.set(-Math.PI / 2, 0, 0);
   ghost.position.copy(hit);
   ghost.position.y += 0.12;
-  ghost.scale.set(radius, 1, radius);
+  ghost.scale.set(radius, radius, 1);
   const color = blocked ? 0xb0b0a8 : 0xf3d98c;
   ghost.children[0].material.color.set(color);
   ghost.children[1].material.color.set(color);
@@ -1330,6 +1736,40 @@ function removeBrushGhost() {
 }
 
 function paintBrushAt(clientX, clientY, preview = false) {
+  const isTexture = brushShader === 'texture';
+  if (isTexture) {
+    const hit = textureBrushSurfacePoint(clientX, clientY);
+    if (!hit) return false;
+    // ground stroke
+    if (hit.ground) {
+      ensureGroundOverlay();
+      if (!brushDrag || brushDrag.ground !== true) {
+        brushDrag = { ground: true, points: [], started: true };
+      }
+      const point = { u: hit.u, v: hit.v };
+      brushDrag.points.push(point);
+      const previewStroke = { texture: textureBrushConfig.textureName, width: textureBrushConfig.width, points: brushDrag.points };
+      redrawGroundOverlay(previewStroke);
+      return true;
+    }
+    // start a stroke or extend the current stroke
+    const item = hit.item;
+    if (!item) return false;
+    ensureOverlay(item);
+    if (!brushDrag || brushDrag.ground || brushDrag.face !== hit.key || brushDrag.item !== item) {
+      // Finalize the previous face of the stroke (before switching faces).
+      if (brushDrag && brushDrag.item && brushDrag.points.length) {
+        brushDrag.dragStrokes = brushDrag.dragStrokes || [];
+        brushDrag.dragStrokes.push({ face: brushDrag.face, texture: textureBrushConfig.textureName, width: textureBrushConfig.width, points: brushDrag.points });
+      }
+      brushDrag = { item, face: hit.key, points: [], dragStrokes: brushDrag ? (brushDrag.dragStrokes || []) : [], started: true };
+    }
+    const point = { u: hit.u, v: hit.v };
+    brushDrag.points.push(point);
+    const previewStrokes = [...(brushDrag.dragStrokes || []), { face: hit.key, texture: textureBrushConfig.textureName, width: textureBrushConfig.width, points: brushDrag.points }];
+    redrawOverlay(item, previewStrokes);
+    return true;
+  }
   const hit = brushSurfacePoint(clientX, clientY);
   if (!hit) return false;
   const radius = brushConfig.size;
@@ -1361,7 +1801,14 @@ function paintBrushAt(clientX, clientY, preview = false) {
 
 function clearBrushClumps() {
   brushClumps.length = 0;
+  brushPreview.length = 0;
+  brushDrag = null;
   clearBrush();
+  for (const item of placedGeometry) {
+    item.strokes = [];
+    if (item.overlayGroup) redrawOverlay(item);
+  }
+  clearGroundStrokes();
 }
 
 function enterBrushMode() {
@@ -1426,8 +1873,17 @@ function attachBrushPanel() {
       const item = e.target.closest('.brush-item');
       if (!item) return;
       brushShader = item.dataset.shader;
+      const sizeEl = document.getElementById('brush-size');
+      if (sizeEl) {
+        if (brushShader === 'texture') {
+          sizeEl.min = '0.1'; sizeEl.max = '3.0'; sizeEl.step = '0.1'; sizeEl.value = String(textureBrushConfig.width || 0.35);
+        } else {
+          sizeEl.min = '1'; sizeEl.max = '20'; sizeEl.step = '0.5'; sizeEl.value = String(brushConfig.size || 4.0);
+        }
+      }
       refreshBrushLabel();
       buildBrushDropdown();
+      refreshBrushSettings();
       closeBrushDropdown();
     });
   }
@@ -1435,7 +1891,8 @@ function attachBrushPanel() {
   const countEl = document.getElementById('brush-count');
   const scaleEl = document.getElementById('brush-scale');
   const variantEl = document.getElementById('brush-variant');
-  for (const el of [sizeEl, countEl, scaleEl, variantEl]) {
+  const textureEl = document.getElementById('brush-texture');
+  for (const el of [sizeEl, countEl, scaleEl, variantEl, textureEl]) {
     if (!el) continue;
     el.addEventListener('input', refreshBrushSettings);
   }
@@ -1720,7 +2177,7 @@ function openEditorSaveModal() {
     const title = (titleEl.value || '').trim() || name;
     const description = (descEl.value || '').trim();
     try {
-      const payload = serializeEditorMap(name, title, description, snapshotPlacedGeometry(), brushClumps);
+      const payload = serializeEditorMap(name, title, description, snapshotPlacedGeometry(), brushClumps, snapshotGroundStrokes());
       await saveMap(name, payload);
       closeEditorModal();
       state.editorSavedName = name;
@@ -1935,7 +2392,7 @@ function init() {
     if (state.brushMode) {
       if (e.button === 0) {
         e.preventDefault();
-        brushDrag = { startY: e.clientY };
+        brushDrag = null;
         brushPreview = [];
         updateBrushGhost(e.clientX, e.clientY);
         paintBrushAt(e.clientX, e.clientY, true);
@@ -1944,6 +2401,19 @@ function init() {
       if (e.button === 2) {
         e.preventDefault();
         // cancel the uncommitted stroke
+        if (brushShader === 'texture' && brushDrag) {
+          if (brushDrag.ground) {
+            brushDrag = null;
+            redrawGroundOverlay(null);
+            return;
+          }
+          const item = brushDrag.item;
+          if (item && item.overlayGroup) {
+            redrawOverlay(item);   // clears the preview overlay
+          }
+          brushDrag = null;
+          return;
+        }
         brushPreview.length = 0;
         brushDrag = null;
         loadBrush(brushClumps);
@@ -2091,6 +2561,33 @@ function init() {
   });
   window.addEventListener('mouseup', (e) => {
     if (state.brushMode && brushDrag) {
+      if (brushShader === 'texture') {
+        if (brushDrag.ground) {
+          if (brushDrag.points.length >= 2) {
+            groundStrokes.push({ texture: textureBrushConfig.textureName, width: textureBrushConfig.width, points: [...brushDrag.points] });
+          }
+          brushDrag = null;
+          redrawGroundOverlay(null);
+          return;
+        }
+        const item = brushDrag.item;
+        if (item) {
+          if (brushDrag.dragStrokes) {
+            for (const s of brushDrag.dragStrokes) {
+              if (s.points.length >= 2) item.strokes.push(s);
+            }
+          }
+          if (brushDrag.points.length >= 2) {
+            item.strokes.push({ face: brushDrag.face, texture: textureBrushConfig.textureName, width: textureBrushConfig.width, points: [...brushDrag.points] });
+          }
+          brushDrag = null;
+          redrawOverlay(item);
+        } else {
+          brushDrag = null;
+          if (item && item.overlayGroup) redrawOverlay(item);
+        }
+        return;
+      }
       // commit the preview stroke
       if (brushPreview.length) {
         brushClumps.push(...brushPreview);
