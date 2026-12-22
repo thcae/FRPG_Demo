@@ -2215,7 +2215,8 @@ function init() {
     if (state.brushMode) {
       if (e.button === 0) {
         e.preventDefault();
-        brushDrag = null;
+        // a grass drag needs its own marker so it keeps painting and commits on release
+        brushDrag = brushShader === 'grass' ? { grass: true } : null;
         brushPreview = [];
         updateBrushGhost(e.clientX, e.clientY);
         paintBrushAt(e.clientX, e.clientY, true);
