@@ -987,15 +987,23 @@ function toggleGeoMode() {
 let lvlFocus = 0;
 const lvlCamPos = new THREE.Vector3();
 const lvlCamFrom = new THREE.Vector3();
-let lvlLookSmooth = null;
-let lvlLookStart = null;
 let lvlPhaseStart = 0;
-let lvlTransPhase = 0;   // 0 = look at sun/moon first, 1 = move to the elevated spot
 let lvlRiseDone = false;  // true once the rise animation completes (stats overlay shown)
 const LVL_LOOK_DUR = 1.2;   // seconds of looking first
 const LVL_MOVE_DUR = 2.0;   // seconds of rising to the final spot
 const lvlEyeCount = () => (ctx.sky && Array.isArray(ctx.sky.eyes)) ? ctx.sky.eyes.length : 0;
 const lvlNight = () => (ctx.sky?._lastVisibility ?? 1) < 0.5;
+function lvlObjectHeight(focus) {
+  if (focus === 0) {
+    if (lvlNight()) {
+      const m = ctx.sky && ctx.sky.moonMesh;
+      return m ? m.scale.x : 140;
+    }
+    return 90; // sun sphere radius 45 -> full height 90
+  }
+  const eye = ctx.sky && ctx.sky.eyes && ctx.sky.eyes[focus - 1];
+  return eye && eye.mesh ? eye.baseScale : 80;  // fixed open-state size; blinking scale would shake the camera
+}
 
 function lvlFocusTarget(idx) {
   if (!ctx.sky) return null;
@@ -1042,12 +1050,10 @@ function enterLvlMode() {
   const top = highestTopAtPlayer(state.pos);
   lvlCamPos.set(state.pos.x, top + 50, state.pos.z);
   if (ui && ui.setLvlHidden) ui.setLvlHidden(true);
-  // staged transition: keep following the player, look up at the sun/moon
-  // (then the sky eyes), then rise to the elevated spot
-  lvlLookSmooth = new THREE.Vector3(state.pos.x, state.pos.y - 0.35, state.pos.z);
-  lvlLookStart = lvlLookSmooth.clone();
+  // Smooth transition: camera rises from directly on the sun (looking straight
+  // at it from the follow spot) to above the sun (elevated spot, sun/moon at the bottom)
+  lvlCamFrom.copy(ctx.camera.position);
   lvlPhaseStart = performance.now();
-  lvlTransPhase = 0;
   const btn = document.getElementById('lvl-button');
   if (btn) btn.classList.add('active');
   for (const id of ['lvl-left-btn', 'lvl-right-btn', 'lvl-back-btn']) {
@@ -1060,11 +1066,8 @@ function enterLvlMode() {
 function exitLvlMode() {
   if (!state.lvlMode) return;
   state.lvlMode = false;
-  lvlLookSmooth = null;
   lvlRiseDone = false;
   if (ui && ui.setLvlStatsVisible) ui.setLvlStatsVisible(false);
-  lvlLookStart = null;
-  lvlTransPhase = 0;
   if (ui && ui.setLvlHidden) ui.setLvlHidden(false);
   const btn = document.getElementById('lvl-button');
   if (btn) btn.classList.remove('active');
@@ -1080,37 +1083,25 @@ function toggleLvlMode() {
   else enterLvlMode();
 }
 
-/* Per-frame lvl-mode camera update: ease toward the elevated spot and
-   look at the current focus target (sun/moon or a sky eye). */
+/* Per-frame lvl-mode camera update: smoothly transition the camera from directly on the
+   sun (looking straight at it) to above the sun (elevated spot, sun/moon at the bottom of the
+   screen). */
 function updateLvlCamera(dt) {
   if (!ctx.camera) return;
   const goal = lvlFocusTarget(lvlFocus) || new THREE.Vector3(0, 735, 0);
-  // phase 0: normal follow of the player, look up at the sun/moon
-  if (lvlTransPhase === 0) {
-    updateCamera(dt);                 // normal orbit follow
-    const t = Math.min(1, (performance.now() - lvlPhaseStart) / 1000 / LVL_LOOK_DUR);
-    const ease = t * t * (3 - 2 * t);  // smoothstep
-    lvlLookSmooth = lvlLookStart.clone().lerp(goal, ease);
-    ctx.camera.lookAt(lvlLookSmooth);
-    if (t >= 1) {
-      lvlCamFrom.copy(ctx.camera.position);
-      lvlPhaseStart = performance.now();
-      lvlTransPhase = 1;
-    }
-    return;
-  }
-  // phase 1: rise to the elevated spot, aiming low so the sun/moon/eyes sit at the
-  // bottom of the screen with room above for the stats overlay
-  const t = Math.min(1, (performance.now() - lvlPhaseStart) / 1000 / LVL_MOVE_DUR);
-  const ease = t * t * (3 - 2 * t);
+  const dur = LVL_LOOK_DUR + LVL_MOVE_DUR;
+  const t = Math.min(1, (performance.now() - lvlPhaseStart) / 1000 / dur);
+  const ease = t * t * (3 - 2 * t);  // smoothstep
   ctx.camera.position.lerpVectors(lvlCamFrom, lvlCamPos, ease);
-  // Aim the camera slightly above the target so the sun/moon/eyes sit near the bottom
   const fovRad = THREE.MathUtils.degToRad(ctx.camera.fov);
   const d = goal.distanceTo(ctx.camera.position);
-  ctx.camera.lookAt(goal);
-  // tilt the camera upward by the angle needed to move the target ~0.55 of screen-height
-  const tilt = Math.atan2(1.15 * Math.tan(0.5 * fovRad), 1);
-  ctx.camera.rotateX(tilt);
+  const halfTan = Math.tan(0.5 * fovRad);
+  const objH = lvlObjectHeight(lvlFocus);
+  // ndc height of the object; camera center will sit so its bottom lands on the screen bottom
+  const ndcH = objH / (d * halfTan);
+  const tilt = Math.atan(halfTan * Math.max(0, 1 - ndcH / 2));
+  ctx.camera.lookAt(goal);            // directly on the sun
+  ctx.camera.rotateX(tilt * ease);    // eases into above-the-sun framing
   if (t >= 1) lvlRiseDone = true;
   // When the rise completes, show the ethereal stats overlay anchored above the sun/moon
   const show = lvlRiseDone && lvlFocus === 0 && !!goal;
@@ -1120,11 +1111,16 @@ function updateLvlCamera(dt) {
     const v = goal.clone().project(ctx.camera);
     const x = (v.x * 0.5 + 0.5) * window.innerWidth;
     const y = (-v.y * 0.5 + 0.5) * window.innerHeight;
+    const fovRad2 = THREE.MathUtils.degToRad(ctx.camera.fov);
+    const halfTan2 = Math.tan(0.5 * fovRad2);
+    const d2 = goal.distanceTo(ctx.camera.position);
+    const sizePx = lvlObjectHeight(lvlFocus) / (d2 * halfTan2) * (window.innerHeight / 2);
+    const objTop = y - sizePx / 2;
     const el = ui.lvlStatsEl;
     if (el) {
       const mw = window.innerWidth, mh = window.innerHeight;
       el.style.left = Math.max(200, Math.min(mw - 200, x)) + 'px';
-      el.style.top = Math.max(200, Math.min(mh - 40, y - 24)) + 'px';
+      el.style.top = Math.max(30, Math.min(mh - 40, objTop - 34)) + 'px';
     }
   }
 }
