@@ -173,6 +173,15 @@
                               transition:all .15s ease; }
   #lvl-stats .lvl-stats-plus:hover { background:rgba(255,255,255,.22); box-shadow:0 0 18px rgba(255,255,255,.8); }
   #lvl-stats .lvl-stats-plus:disabled { opacity:.30; cursor:not-allowed; box-shadow:none; background:rgba(255,255,255,.05); }
+  /* ---- skill tree panel (ethereal, anchored above the focused eye) ---- */
+  #skill-panel { position:fixed; left:50%; top:38%; transform:translate(-50%,-100%); z-index:29;
+                display:none; pointer-events:none; user-select:none; max-width:260px;
+                background:rgba(10,10,16,.80); border:1px solid rgba(232,223,200,.30); border-radius:10px;
+                padding:9px 10px 10px; color:#f4ecff; box-shadow:0 6px 24px rgba(0,0,0,.45); text-align:center; }
+  #skill-panel .skill-panel-head { font-size:10px; letter-spacing:.22em; color:#f4ecff; opacity:.85; }
+  #skill-panel .skill-panel-name { font-size:16px; font-weight:bold; letter-spacing:.04em; margin:4px 0 2px; text-shadow:0 0 12px rgba(255,255,255,.5); }
+  #skill-panel .skill-panel-type { font-size:10px; letter-spacing:.14em; margin:0 0 4px; }
+  #skill-panel .skill-panel-desc { font-size:12px; color:#e8e4ff; line-height:1.35; }
     #inv-panel { position:absolute; bottom:70px; right:14px; width:560px; max-height:70vh; display:none;
                pointer-events:auto; background:rgba(14,16,24,.92); border:1px solid rgba(232,223,200,.35);
                border-radius:10px; padding:12px; color:#e8dfc8; overflow-y:auto; box-shadow:0 8px 30px rgba(0,0,0,.5); }

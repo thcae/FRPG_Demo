@@ -28,6 +28,7 @@ import { updateCamera, updateGeoCameras, collectSkyMeshes, GEO_VIEWS } from './c
 import { updateLabels } from './labels.js';
 import { updateHitboxDebug, highestTopAtPlayer } from './hitboxes.js';
 import { Sky } from './sky.js';
+import { initSkillTrees, updateSkillTrees, handleSkillClick, hideSkillPanel, clearSkillTreesSelection, updateSkillPanel, hideAllTrees } from './skills.js';
 import { removeLabel, removeOvenLabel } from './labels.js';
 import { loadMap, loadMapIndex, saveMap, loadEditorMapFile, createMap, renameMap, deleteMap } from './map_loader.js';
 import { makeDoorInstance, toggleDoor, updateDoors, isDoorInstance, DOOR_OPEN_ANGLE } from './doors.js';
@@ -1063,6 +1064,7 @@ function lvlStepFocus(delta) {
   if (!state.lvlMode) return;
   const n = 1 + lvlEyeCount();
   lvlFocus = (lvlFocus + delta + n) % n;
+  clearSkillTreesSelection();
 }
 
 function enterLvlMode() {
@@ -1082,6 +1084,7 @@ function enterLvlMode() {
   state.lvlMode = true;
   lvlFocus = 0;
   lvlRiseDone = false;
+  hideAllTrees(ctx);
   document.body.classList.add('lvl-mode');
   if (ctx.playerGroup) ctx.playerGroup.visible = false;
   if (ui && ui.setLvlStatsVisible) ui.setLvlStatsVisible(false);
@@ -1109,6 +1112,8 @@ function exitLvlMode() {
   if (!state.lvlMode) return;
   state.lvlMode = false;
   lvlRiseDone = false;
+  hideSkillPanel();
+  hideAllTrees(ctx);
   document.body.classList.remove('lvl-mode');
   if (ctx.playerGroup) ctx.playerGroup.visible = true;
   if (ui && ui.setLvlStatsVisible) ui.setLvlStatsVisible(false);
@@ -1136,6 +1141,8 @@ function toggleLvlMode() {
    screen). */
 function updateLvlCamera(dt) {
   if (!ctx.camera) return;
+  updateSkillTrees(lvlFocus, dt);
+  updateSkillPanel();
   const goal = lvlFocusTarget(lvlFocus) || new THREE.Vector3(0, 735, 0);
   const dur = LVL_LOOK_DUR + LVL_MOVE_DUR;
   const t = Math.min(1, (performance.now() - lvlPhaseStart) / 1000 / dur);
@@ -1825,6 +1832,7 @@ function init() {
 
   // Lighting + sky: sun rise/set system from the ocean demo (dawn -> day -> dusk)
   ctx.sky = new Sky(ctx.scene, ctx.camera);
+  initSkillTrees(ctx);
   ctx.sun = ctx.sky.sun;
   ctx.sun.castShadow = true;
   ctx.sun.shadow.mapSize.set(2048, 2048);
@@ -1919,6 +1927,9 @@ function init() {
   let geoEdgeDrag = null;
 
   ctx.canvas.addEventListener('mousedown', (e) => {
+    if (state.lvlMode && e.button === 0) {
+      if (handleSkillClick(e.clientX, e.clientY, lvlFocus)) return;
+    }
     if (state.brushMode) {
       if (e.button === 0) {
         e.preventDefault();
